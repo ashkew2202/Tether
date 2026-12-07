@@ -61,7 +61,7 @@ def _rows(path: Path, name: str):
     ncols = len(hdr)
     hand_i = hdr.index("hand") if "hand" in hdr else None
     trk_i = hdr.index("tracked") if "tracked" in hdr else (hdr.index("is_tracked") if "is_tracked" in hdr else None)
-    with open(path, "r", encoding="utf-8", newline="") as f:
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
         f.readline()
         if name == "hands.csv":  # fast path: only the leading columns are needed
             for line in f:
@@ -95,7 +95,8 @@ def _rows(path: Path, name: str):
                    (1 if r[trk_i] == "1" else 0) if trk_i is not None else None)
 
 
-def _analyse_file(path: Path, name: str, add) -> dict:
+def _analyse_file(path: Path, name: str, add, has_manifest: bool = True) -> dict:
+    bad_sev = "error" if has_manifest else "warning"
     st = {"bytes": path.stat().st_size, "rows": 0, "bad_rows": 0, "first_t_unity": None,
           "last_t_unity": None, "duration_s": 0.0, "mean_hz": None, "max_gap_ms": 0.0,
           "gaps_over_50ms": 0, "gaps_over_500ms": 0, "dup_timestamps": 0, "reordered": 0,
@@ -165,7 +166,8 @@ def _analyse_file(path: Path, name: str, add) -> dict:
             add(f"gaps:{name}", True, "info",
                 f"{name}: {st['gaps_over_50ms']} gap(s) over 50 ms (max {st['max_gap_ms']:.1f} ms)")
     if st["bad_rows"]:
-        add(f"rows:{name}", False, "warning", f"{name}: {st['bad_rows']} malformed row(s)")
+        add(f"rows:{name}", False, "warning", f"{name}: {st['bad_rows']} malformed row(s)"
+            + ("" if has_manifest else " (a truncated last row is expected after a crash)"))
     pct = st["tracking_lost_pct"]
     if pct is not None and name != "gaze.csv":
         add(f"tracking_lost:{name}", pct <= LOST_WARN_PCT, "info" if pct <= LOST_WARN_PCT else "warning",
@@ -175,7 +177,7 @@ def _analyse_file(path: Path, name: str, add) -> dict:
             p = 100.0 * u / n if n else 0.0
             add(f"hands_untracked:{hand}", p <= HANDS_LOST_WARN_PCT, "info" if p <= HANDS_LOST_WARN_PCT else "warning",
                 f"{hand} hand untracked in {p:.1f}% of task rows with input_mode=hands")
-        add("hands_columns", st["bad_rows"] == 0, "info" if st["bad_rows"] == 0 else "error",
+        add("hands_columns", st["bad_rows"] == 0, "info" if st["bad_rows"] == 0 else bad_sev,
             f"hands.csv rows have {HANDS_COLS} columns" if st["bad_rows"] == 0
             else f"hands.csv: {st['bad_rows']} row(s) without {HANDS_COLS} columns")
     return st
@@ -188,7 +190,7 @@ def _analyse_events(path: Path, meta: dict, has_manifest: bool, add) -> dict:
     ended_by_operator = False
     last_t = None
     order_bad = 0
-    with open(path, "r", encoding="utf-8", newline="") as f:
+    with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
         rd = csv.reader(f)
         hdr = next(rd, None)
         if hdr != HEADERS["events.csv"]:
@@ -312,6 +314,29 @@ def _check_chain(path: Path, name: str, entries: dict[int, dict], man: dict | No
     return info
 
 
+def _check_streams(files: dict, add) -> None:
+    """A present stream file must carry data comparable to head.csv (anti-goal: dropped streams)."""
+    head = files.get("head.csv")
+    for name, ratio in (("controllers.csv", 2.0), ("hands.csv", 2.0), ("gaze.csv", 1.0)):
+        s = files.get(name)
+        if s is None:
+            continue
+        if s["rows"] == 0:
+            add(f"stream:{name}", False, "warning", f"{name} has no data rows")
+            continue
+        if not head or not head["rows"]:
+            continue
+        want = ratio * head["rows"]
+        if abs(s["rows"] - want) > 0.01 * want:
+            add(f"stream:{name}", False, "warning",
+                f"{name}: {s['rows']} rows, expected about {want:.0f} ({ratio:g} x head.csv rows)")
+        elif head["duration_s"] - s["duration_s"] > 1.0:
+            add(f"stream:{name}", False, "warning",
+                f"{name} covers {s['duration_s']:.1f} s but head.csv covers {head['duration_s']:.1f} s")
+        else:
+            add(f"stream:{name}", True, "info", f"{name}: row count and time span match head.csv")
+
+
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -341,10 +366,12 @@ def verify_session(raw_dir: Path, live_chain: Path | None) -> VerifyResult:
             add("manifest", False, "error", f"manifest.json unreadable: {e}")
             manifest = None
     has_manifest = manifest is not None
+    closed = has_manifest
     if not mp.exists():
         add("manifest", False, "warning", "manifest.json missing: the app did not close the session cleanly")
     elif has_manifest and manifest.get("closed") is not True:
         add("manifest", False, "warning", "manifest says the session was not closed")
+        closed = False
 
     meta = {}
     try:
@@ -358,17 +385,22 @@ def verify_session(raw_dir: Path, live_chain: Path | None) -> VerifyResult:
         if not p.exists():
             add(f"headers:{name}", False, "error" if has_manifest else "warning", f"{name} is missing")
             continue
-        with open(p, "r", encoding="utf-8", newline="") as f:
-            first = f.readline().rstrip("\r\n")
+        try:
+            with open(p, "r", encoding="utf-8", errors="replace", newline="") as f:
+                first = f.readline().rstrip("\r\n")
+        except OSError as e:
+            add(f"headers:{name}", False, "error", f"{name} could not be read: {e}")
+            continue
         if first != ",".join(HEADERS[name]):
-            add(f"headers:{name}", False, "error", f"{name}: header row differs from the schema")
+            add(f"headers:{name}", False, "error" if has_manifest else "warning",
+                f"{name}: header row differs from the schema")
             continue
         add(f"headers:{name}", True, "info", f"{name}: header exact ({len(HEADERS[name])} columns)")
         present.append(name)
 
     for name in present:
         try:
-            stats["files"][name] = _analyse_file(raw_dir / name, name, add)
+            stats["files"][name] = _analyse_file(raw_dir / name, name, add, has_manifest)
         except (OSError, UnicodeDecodeError) as e:
             add(f"read:{name}", False, "error", f"{name} could not be read: {e}")
 
@@ -386,15 +418,22 @@ def verify_session(raw_dir: Path, live_chain: Path | None) -> VerifyResult:
                 bad.append(f"bytes {s['bytes']} != {m.get('bytes')}")
             if s["rows"] != m.get("rows"):
                 bad.append(f"rows {s['rows']} != {m.get('rows')}")
-            if _sha256(raw_dir / name) != m.get("sha256"):
-                bad.append("sha256 differs")
+            try:
+                if _sha256(raw_dir / name) != m.get("sha256"):
+                    bad.append("sha256 differs")
+            except OSError as e:
+                bad.append(f"sha256 unreadable: {e}")
             if bad:
                 add(f"manifest:{name}", False, "error", f"{name}: " + "; ".join(bad))
             else:
                 add(f"manifest:{name}", True, "info", f"{name}: sha256, bytes and rows match the manifest")
 
     if "events.csv" in present:
-        stats["tasks"] = _analyse_events(raw_dir / "events.csv", meta, has_manifest, add)
+        try:
+            stats["tasks"] = _analyse_events(raw_dir / "events.csv", meta, has_manifest, add)
+        except (OSError, ValueError) as e:
+            add("task_events", False, "error" if has_manifest else "warning", f"events.csv could not be analysed: {e}")
+    _check_streams(stats["files"], add)
 
     live = None
     if live_chain is None:
@@ -402,7 +441,10 @@ def verify_session(raw_dir: Path, live_chain: Path | None) -> VerifyResult:
     elif not Path(live_chain).exists():
         add("chain", False, "warning", "live chain file not found: hash chain check skipped")
     else:
-        live = _read_live(Path(live_chain))
+        try:
+            live = _read_live(Path(live_chain))
+        except (OSError, ValueError) as e:
+            add("chain", False, "warning", f"live chain file unreadable: {e}; hash chain check skipped")
     if live is not None:
         for name in present:
             entries = live.get(name)
@@ -417,7 +459,7 @@ def verify_session(raw_dir: Path, live_chain: Path | None) -> VerifyResult:
 
     if any(not c.ok and c.severity == "error" for c in checks):
         status = "failed"
-    elif not has_manifest:
+    elif not has_manifest or not closed:
         status = "incomplete"
     else:
         status = "verified"

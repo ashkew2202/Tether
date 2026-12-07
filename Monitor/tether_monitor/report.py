@@ -28,7 +28,7 @@ def _fmt(v) -> str:
 def write_report(result: VerifyResult, out_dir: Path, pid: str, session_id: str) -> tuple[Path, Path]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"quality_{pid}_{session_id}"
+    stem = f"{pid}_{session_id}"
     jp, hp = out_dir / f"{stem}.json", out_dir / f"{stem}.html"
     payload = result.to_dict()
     payload["participant_id"], payload["session_id"] = pid, session_id

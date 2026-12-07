@@ -216,3 +216,87 @@ def test_report_files(work, tmp_path):
     html = hp.read_text(encoding="utf-8")
     assert "verified" in html and "P900" in html and "head.csv" in html
     assert "http://" not in html and "https://" not in html
+
+
+def _trunc(path, drop=15):
+    data = path.read_bytes()
+    path.write_bytes(data[:-drop])
+
+
+def test_truncated_last_rows_without_manifest_incomplete(work):
+    d = work / "sess"
+    (d / "manifest.json").unlink()
+    _trunc(d / "hands.csv", 40)
+    _trunc(d / "head.csv", 10)
+    ev = (d / "events.csv").read_bytes()
+    (d / "events.csv").write_bytes(ev[:-3] + "\u00e9".encode("utf-8")[:1])  # half a multibyte char
+    res = verify_session(d, None)
+    assert res.status == "incomplete", [c for c in res.checks if not c.ok and c.severity == "error"]
+    assert not _failing(res, "error")
+    assert any(c.name == "hands_columns" and c.severity == "warning" and not c.ok for c in res.checks)
+
+
+def test_garbled_header_without_manifest_is_warning(work):
+    d = work / "sess"
+    (d / "manifest.json").unlink()
+    (d / "gaze.csv").write_bytes(b"t_unity,t_utc_")
+    res = verify_session(d, None)
+    assert res.status == "incomplete" and not _failing(res, "error")
+
+
+def test_manifest_not_closed_is_incomplete(work):
+    d = work / "sess"
+    man = json.loads((d / "manifest.json").read_text())
+    man["closed"] = False
+    (d / "manifest.json").write_text(json.dumps(man))
+    assert verify_session(d, None).status == "incomplete"
+
+
+def _stream_warns(res, name):
+    return [c for c in res.checks if c.name == f"stream:{name}" and not c.ok and c.severity == "warning"]
+
+
+def test_empty_stream_file_warns(work):
+    d = work / "sess"
+    hdr = (d / "hands.csv").read_bytes().split(b"\n", 1)[0] + b"\n"
+    (d / "hands.csv").write_bytes(hdr)
+    _fix_manifest(d)
+    res = verify_session(d, None)
+    assert any("no data rows" in c.message for c in _stream_warns(res, "hands.csv"))
+
+
+def test_stream_row_ratio_warns(work):
+    d = work / "sess"
+    lines = (d / "gaze.csv").read_bytes().split(b"\n")
+    (d / "gaze.csv").write_bytes(b"\n".join(lines[:-60]) + b"\n")  # about 5% fewer rows
+    _fix_manifest(d)
+    res = verify_session(d, None)
+    assert any("expected about" in c.message for c in _stream_warns(res, "gaze.csv"))
+
+
+def test_stream_short_span_warns(work):
+    d = work / "sess"
+    lines = (d / "head.csv").read_bytes().decode().split("\n")
+    f = lines[-2].split(",")
+    f[0] = f"{float(f[0]) + 5:.5f}"
+    lines[-2] = ",".join(f)
+    (d / "head.csv").write_bytes("\n".join(lines).encode())
+    _fix_manifest(d)
+    res = verify_session(d, None)
+    assert any("covers" in c.message for c in _stream_warns(res, "gaze.csv"))
+
+
+def test_unreadable_inputs_become_checks(work, tmp_path):
+    d = work / "sess"
+    (d / "events.csv").unlink()
+    (d / "events.csv").mkdir()  # reading a directory raises OSError
+    res = verify_session(d, work / "hashchain.jsonl")
+    assert res.status == "failed" and res.checks
+    res = verify_session(work / "sess", work)  # live chain path is a directory
+    assert any(c.name == "chain" and not c.ok for c in res.checks)
+
+
+def test_report_stem(work, tmp_path):
+    res = verify_session(work / "sess", None)
+    jp, hp = write_report(res, tmp_path / "r", "P900", "S01")
+    assert jp.name == "P900_S01.json" and hp.name == "P900_S01.html"
