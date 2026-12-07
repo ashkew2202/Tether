@@ -14,3 +14,8 @@ Builds/
 Logs/
 UserSettings/
 *.apk
+*.csproj
+*.sln
+*.slnx
+.vsconfig
+*_BackUpThisFolder_ButDontShipItWithYourGame/

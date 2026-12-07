@@ -1,10 +1,12 @@
 #!/bin/bash
 # Block participant data from being committed.
 # Allowed only under docs/test_vectors/ and Monitor/tests/fixtures/.
+# Unity's package list (Unity_Project/<project>/Packages/manifest.json) is not data and is allowed.
 bad=""
 while IFS= read -r f; do
   case "$f" in
     docs/test_vectors/*|Monitor/tests/fixtures/*) continue ;;
+    Unity_Project/*/Packages/manifest.json) continue ;;
   esac
   base="${f##*/}"
   lower="${base,,}"
