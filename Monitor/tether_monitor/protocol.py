@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from .schema import HEADERS
+from .schema import DELEGATION_PERMISSIONS, HEADERS
 
 BEACON_PORT = 47001
 TCP_PORT = 47000
@@ -44,6 +44,8 @@ def _check(msg: dict) -> None:
     missing = [k for k in REQUIRED[t] if k not in msg]
     if missing:
         raise ProtocolError(f"{t}: missing keys {missing}")
+    if t == "event" and msg["delegation_permission"] not in DELEGATION_PERMISSIONS:
+        raise ProtocolError(f"event: bad delegation_permission {msg['delegation_permission']!r}")
 
 
 def encode(msg: dict) -> bytes:

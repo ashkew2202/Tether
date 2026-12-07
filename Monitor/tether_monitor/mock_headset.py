@@ -47,8 +47,8 @@ TASK_CONFIG = {
 }
 COLLAB_TASKS = ["collab_human_only", "collab_human_plus_agent", "collab_agent_continuation"]
 COND_NAME = {"H": "high", "L": "low"}
-DELEGATION = {"collab_human_only": "none", "collab_human_plus_agent": "ask_only",
-              "collab_agent_continuation": "full"}
+DELEGATION = {"collab_human_only": "none", "collab_human_plus_agent": "place_piece",
+              "collab_agent_continuation": "continue_alone"}
 FINGERS = {"thumb": (0.03, 0.03), "index": (0.02, 0.09), "middle": (0.0, 0.095),
            "ring": (-0.02, 0.09), "little": (-0.04, 0.08)}
 SEGMENTS = ["metacarpal", "proximal", "intermediate", "distal", "tip"]

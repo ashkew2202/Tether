@@ -14,6 +14,7 @@ ACTION_SOURCES = ("human", "agent", "operator", "system")
 SESSION_KINDS = ("enrolment", "follow_up")
 INPUT_MODES = ("controllers", "hands")
 INPUT_ORDERS = ("CH", "HC")
+DELEGATION_PERMISSIONS = ("none", "place_piece", "continue_alone")
 HANDS = ("left", "right")
 VEL_SOURCES = ("device", "finite_diff")
 

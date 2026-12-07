@@ -10,7 +10,7 @@ from tether_monitor.schema import HEADERS
 def _sample_for(t):
     base = {"type": t}
     for k in protocol.REQUIRED[t]:
-        base[k] = "x"
+        base[k] = "none" if k == "delegation_permission" else "x"
     return base
 
 
@@ -49,3 +49,12 @@ def test_decode_rejects_missing_keys():
 
 def test_event_message_requires_events_csv_fields():
     assert set(protocol.REQUIRED["event"]) == set(HEADERS["events.csv"])
+
+
+def test_event_rejects_bad_delegation_permission():
+    msg = {"type": "event", **{k: "" for k in HEADERS["events.csv"]}}
+    msg["delegation_permission"] = "ask_only"
+    with pytest.raises(ProtocolError):
+        decode(json.dumps(msg).encode())
+    msg["delegation_permission"] = "place_piece"
+    assert decode(json.dumps(msg).encode())["delegation_permission"] == "place_piece"

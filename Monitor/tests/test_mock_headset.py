@@ -162,3 +162,16 @@ async def test_live_messages_and_wifi_drop(tmp_path):
     man = json.loads((tmp_path / "sess" / "manifest.json").read_text())
     live_chains = [m for m in received if m["type"] == "chain" and m["file"] == "head.csv"]
     assert len(live_chains) < man["files"]["head.csv"]["chain_blocks"]  # live gap
+
+
+async def test_delegation_permission_vocabulary(tmp_path):
+    from tether_monitor.schema import DELEGATION_PERMISSIONS
+    await make(tmp_path, seconds=12.0).run()
+    ev = rows(tmp_path / "sess" / "events.csv")
+    ci = {k: i for i, k in enumerate(ev[0])}
+    expect = {"collab_human_plus_agent": "place_piece", "collab_agent_continuation": "continue_alone"}
+    for r in ev[1:]:
+        d = r[ci["delegation_permission"]]
+        assert d in DELEGATION_PERMISSIONS
+        assert d == expect.get(r[ci["task_id"]], "none"), r
+    assert {r[ci["delegation_permission"]] for r in ev[1:]} == set(DELEGATION_PERMISSIONS)
