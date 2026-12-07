@@ -3,20 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark light">
 <title>Tether Monitor</title>
+<script>
+  // apply the saved theme before first paint (no flash)
+  (function () { try { var t = localStorage.getItem("tether.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {} })();
+</script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <span class="sun" aria-hidden="true"></span>
-    <div><h1>Tether Monitor</h1><p class="sub">Sky island study · operator dashboard</p></div>
+    <span class="mark" aria-hidden="true"><i></i><i></i></span>
+    <div>
+      <h1>Tether<span class="thin">/monitor</span></h1>
+      <p class="sub">Sky island study · operator console</p>
+    </div>
   </div>
   <div class="pills">
     <span id="pill-headset" class="pill off">Headset: not connected</span>
     <span id="pill-session" class="pill idle">No session</span>
+    <span id="clock" class="clock" title="Local time">--:--:--</span>
+    <button class="icon-btn" id="btn-theme" type="button" title="Switch light / dark (T)" aria-label="Switch light or dark theme">
+      <span class="theme-glyph" aria-hidden="true"></span></button>
+    <button class="icon-btn" id="btn-keys" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
   </div>
 </header>
 
@@ -26,28 +37,30 @@
   <!-- ============ left column ============ -->
   <section class="col col-left">
     <article class="card" id="card-connection">
-      <h2>Headset</h2>
-      <div class="pair">
+      <div class="card-head"><h2><span class="idx">01</span>Headset</h2></div>
+      <button class="pair" id="pair" type="button" title="Click to copy the pairing code">
         <span class="label">Pairing code</span>
         <span id="pair-code" class="pair-code">----</span>
         <span id="pair-hint" class="hint">Enter this code on the headset to connect.</span>
-      </div>
+      </button>
       <dl class="facts">
         <div><dt>Status</dt><dd id="conn-status"><span class="dot off"></span>Waiting for headset</dd></div>
         <div><dt>Device</dt><dd id="conn-device">-</dd></div>
-        <div><dt>Frame rate</dt><dd><span id="conn-fps" class="big">-</span> <span class="unit">fps</span></dd></div>
-        <div><dt>Tracking lost</dt><dd><span id="conn-lost" class="big">-</span> <span class="unit">%</span></dd></div>
+        <div class="meter-row"><dt>Frame rate</dt><dd><span id="conn-fps" class="big">-</span> <span class="unit">fps</span></dd>
+          <span class="meter" aria-hidden="true"><i id="m-fps"></i><b class="tick" style="left:80%" title="72 fps"></b></span></div>
+        <div class="meter-row"><dt>Tracking lost</dt><dd><span id="conn-lost" class="big">-</span> <span class="unit">%</span></dd>
+          <span class="meter" aria-hidden="true"><i id="m-lost"></i><b class="tick" style="left:20%" title="20 %"></b></span></div>
         <div><dt>Input</dt><dd id="conn-input">-</dd></div>
         <div><dt>Hands tracked</dt><dd class="hands">
-          <span class="light" id="light-left"><span class="dot off"></span>Left</span>
-          <span class="light" id="light-right"><span class="dot off"></span>Right</span>
+          <span class="light" id="light-left"><span class="dot off"></span>L</span>
+          <span class="light" id="light-right"><span class="dot off"></span>R</span>
         </dd></div>
       </dl>
     </article>
 
     <!-- session setup (no session / ended and dismissed) -->
     <article class="card" id="card-setup">
-      <h2>Start a session</h2>
+      <div class="card-head"><h2><span class="idx">02</span>Start a session</h2></div>
       <form id="setup-form" novalidate>
         <label class="field">
           <span>Participant</span>
@@ -71,12 +84,12 @@
             <input id="f-operator" placeholder="OP01" maxlength="4" autocomplete="off" spellcheck="false">
           </label>
         </div>
-        <label class="toggle"><input type="checkbox" id="f-short"><span>Short instructions (returning participant)</span></label>
-        <label class="toggle"><input type="checkbox" id="f-agent" checked><span>Include "agent continues alone" task</span></label>
+        <label class="toggle"><input type="checkbox" id="f-short"><span class="switch" aria-hidden="true"></span><span>Short instructions (returning participant)</span></label>
+        <label class="toggle"><input type="checkbox" id="f-agent" checked><span class="switch" aria-hidden="true"></span><span>Include "agent continues alone" task</span></label>
 
         <div class="order" id="order-box">
           <div class="order-head">
-            <span class="label">Session plan for <b id="order-pid">-</b> · session <b id="order-sn">-</b></span>
+            <span class="label">Plan for <b id="order-pid">-</b> · session <b id="order-sn">-</b></span>
             <button type="button" class="link" id="order-edit">Edit</button>
           </div>
           <ol class="order-view" id="order-view"></ol>
@@ -95,33 +108,42 @@
         </div>
 
         <p id="setup-msg" class="msg" hidden></p>
-        <button type="submit" class="btn primary wide" id="btn-start">Start session</button>
+        <button type="submit" class="btn primary wide" id="btn-start">Start session <kbd>↵</kbd></button>
       </form>
     </article>
 
     <!-- active session controls -->
     <article class="card" id="card-controls" hidden>
-      <h2>Session controls</h2>
+      <div class="card-head"><h2><span class="idx">02</span>Session controls</h2></div>
       <p class="who"><b id="ctl-who">-</b> <span id="ctl-state" class="tag"></span></p>
+      <p class="elapsed"><span class="label">Elapsed</span> <span id="ctl-elapsed" class="mono">00:00</span></p>
       <div class="btns">
-        <button class="btn" id="btn-pause">Pause</button>
-        <button class="btn" id="btn-resume">Resume</button>
-        <button class="btn" id="btn-skip">Skip task</button>
-        <button class="btn warn" id="btn-bad">Mark trial bad</button>
+        <button class="btn" id="btn-pause">Pause <kbd>P</kbd></button>
+        <button class="btn" id="btn-resume">Resume <kbd>R</kbd></button>
+        <button class="btn" id="btn-skip">Skip task <kbd>S</kbd></button>
+        <button class="btn warn" id="btn-bad">Mark bad <kbd>B</kbd></button>
       </div>
-      <button class="btn danger wide" id="btn-end">End session</button>
+      <button class="btn danger wide" id="btn-end">End session <kbd>E</kbd></button>
       <button class="btn ghost wide" id="btn-force" hidden>Force end (headset not responding)</button>
       <p id="ctl-msg" class="msg" hidden></p>
     </article>
 
     <!-- after end -->
     <article class="card" id="card-after" hidden>
-      <h2>Session ended</h2>
+      <div class="card-head"><h2><span class="idx">03</span>Session ended</h2></div>
       <p class="who"><b id="after-who">-</b></p>
-      <p class="hint">Next: copy the files off the headset and check them.</p>
+      <ol class="steps" id="after-steps">
+        <li id="step-pull">Copy off the headset and verify</li>
+        <li id="step-delete">Delete the headset copy (only once verified)</li>
+        <li id="step-next">Set up the next session</li>
+      </ol>
       <button class="btn primary wide" id="btn-pull">Pull &amp; verify</button>
       <div id="report" class="report" hidden>
         <div class="report-head"><span>Result</span><span id="report-status" class="badge"></span></div>
+        <div class="report-filter" id="report-filter" role="group" aria-label="Show checks">
+          <button type="button" class="chip on" data-f="issues">Issues</button>
+          <button type="button" class="chip" data-f="all">All checks</button>
+        </div>
         <ul id="report-checks" class="checks"></ul>
       </div>
       <button class="btn danger wide" id="btn-delete" hidden>Delete headset copy</button>
@@ -144,24 +166,41 @@
 
     <article class="card map-card">
       <div class="card-head">
-        <h2>Play area (top-down)</h2>
+        <h2><span class="idx">04</span>Play area</h2>
         <div class="gaze-target"><span class="label">Looking at</span><span id="gaze-target" class="value">-</span></div>
       </div>
-      <div class="map-wrap"><canvas id="map" aria-label="Top-down map of the play area"></canvas></div>
-      <ul class="legend">
-        <li><span class="sw sw-head"></span>Participant + facing</li>
-        <li><span class="sw sw-gaze"></span>Head gaze</li>
-        <li><span class="sw sw-palm"></span>Palms (hands tracked)</li>
-        <li><span class="sw sw-ctrl"></span>Controllers</li>
-        <li><span class="sw sw-area"></span>2 × 2 m play area</li>
-      </ul>
+      <div class="map-wrap">
+        <canvas id="map" aria-label="Top-down map of the play area. Scroll to zoom, drag to pan, double-click to reset."></canvas>
+        <div class="map-tools" role="toolbar" aria-label="Map view">
+          <button type="button" class="tool" id="map-in" title="Zoom in (+)">+</button>
+          <button type="button" class="tool" id="map-out" title="Zoom out (−)">−</button>
+          <button type="button" class="tool wide" id="map-follow" title="Keep the participant centred (F)">Follow</button>
+          <button type="button" class="tool wide" id="map-reset" title="Whole island (0)">Reset</button>
+        </div>
+      </div>
+      <div class="legend" id="map-layers" role="group" aria-label="Map layers: click to show or hide">
+        <button type="button" class="layer on" data-layer="trail"><span class="sw sw-head"></span>Path</button>
+        <button type="button" class="layer on" data-layer="gaze"><span class="sw sw-gaze"></span>Head gaze</button>
+        <button type="button" class="layer on" data-layer="hands"><span class="sw sw-palm"></span>Palms</button>
+        <button type="button" class="layer on" data-layer="controllers"><span class="sw sw-ctrl"></span>Controllers</button>
+        <button type="button" class="layer on" data-layer="zones"><span class="sw sw-zone"></span>Zones</button>
+        <button type="button" class="layer on" data-layer="grid"><span class="sw sw-area"></span>Grid</button>
+      </div>
     </article>
   </section>
 
   <!-- ============ right column ============ -->
   <section class="col col-right">
     <article class="card charts-card">
-      <div class="card-head"><h2>Movement (last 30 s)</h2></div>
+      <div class="card-head">
+        <h2><span class="idx">05</span>Movement</h2>
+        <div class="seg" id="ch-window" role="group" aria-label="Chart time window">
+          <button type="button" data-w="10">10s</button>
+          <button type="button" data-w="30" class="on">30s</button>
+          <button type="button" data-w="60">60s</button>
+        </div>
+      </div>
+      <p class="hint chart-hint">Hover to read values · click a chart to freeze it</p>
       <div class="chart">
         <div class="chart-head"><span>Head speed</span><span class="now" id="now-head">- m/s</span></div>
         <canvas id="ch-head"></canvas>
@@ -171,7 +210,7 @@
         <canvas id="ch-ang"></canvas>
       </div>
       <div class="chart">
-        <div class="chart-head"><span>Controller speed <i class="key key-l">left</i> <i class="key key-r">right</i></span>
+        <div class="chart-head"><span>Controller speed <i class="key key-l">L —</i> <i class="key key-r">R - -</i></span>
           <span class="now" id="now-ctrl">- m/s</span></div>
         <canvas id="ch-ctrl"></canvas>
       </div>
@@ -179,20 +218,24 @@
 
     <article class="card events-card">
       <div class="card-head">
-        <h2>Events</h2>
-        <div class="filters" id="ev-filters" role="group" aria-label="Filter events by source">
-          <button class="chip on" data-src="all">All</button>
-          <button class="chip" data-src="human">Participant</button>
-          <button class="chip" data-src="agent">Agent</button>
-          <button class="chip" data-src="operator">Operator</button>
-          <button class="chip" data-src="system">System</button>
-        </div>
+        <h2><span class="idx">06</span>Events <span class="count" id="ev-count">0</span></h2>
+        <label class="search"><span class="sr">Search events</span>
+          <input id="ev-search" type="search" placeholder="Search  /" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="filters" id="ev-filters" role="group" aria-label="Filter events by source">
+        <button class="chip on" data-src="all">All</button>
+        <button class="chip" data-src="human">Participant</button>
+        <button class="chip" data-src="agent">Agent</button>
+        <button class="chip" data-src="operator">Operator</button>
+        <button class="chip" data-src="system">System</button>
       </div>
       <ol id="ev-list" class="events"></ol>
       <p id="ev-empty" class="empty">No events yet.</p>
     </article>
   </section>
 </main>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
 
 <dialog id="dlg">
   <form method="dialog" class="dlg">
@@ -201,10 +244,30 @@
     <label class="field" id="dlg-reason-wrap" hidden><span>Reason (optional)</span>
       <input id="dlg-reason" maxlength="200" autocomplete="off"></label>
     <div class="dlg-btns">
-      <button type="button" value="cancel" class="btn ghost" id="dlg-cancel">Cancel</button>
+      <button type="button" value="cancel" class="btn ghost" id="dlg-cancel">Cancel <kbd>Esc</kbd></button>
       <button value="ok" class="btn" id="dlg-ok">OK</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="keys" class="keys-dlg">
+  <div class="dlg">
+    <h3>Keyboard shortcuts</h3>
+    <dl class="keys">
+      <div><dt><kbd>P</kbd></dt><dd>Pause the session</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Resume</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>Skip the current task (asks first)</dd></div>
+      <div><dt><kbd>B</kbd></dt><dd>Mark trial bad (asks first)</dd></div>
+      <div><dt><kbd>E</kbd></dt><dd>End the session (asks first)</dd></div>
+      <div><dt><kbd>F</kbd></dt><dd>Map: follow the participant</dd></div>
+      <div><dt><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></dt><dd>Map: zoom in, out, reset</dd></div>
+      <div><dt><kbd>Space</kbd></dt><dd>Freeze / unfreeze the charts</dd></div>
+      <div><dt><kbd>/</kbd></dt><dd>Search events</dd></div>
+      <div><dt><kbd>T</kbd></dt><dd>Light / dark</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>This list</dd></div>
+    </dl>
+    <div class="dlg-btns"><button type="button" class="btn" id="keys-close">Close <kbd>Esc</kbd></button></div>
+  </div>
 </dialog>
 </body>
 </html>

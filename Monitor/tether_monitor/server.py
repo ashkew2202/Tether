@@ -5,6 +5,7 @@ import asyncio
 import csv
 import json
 import shutil
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +43,34 @@ class StartBody(BaseModel):
 class ActionBody(BaseModel):
     reason: str = ""
     force: bool = False
+
+
+RECENT_SAMPLES = 1300  # ~65 s at 20 Hz: covers the longest chart window
+RECENT_EVENTS = 400
+
+
+def _tail_jsonl(path: Path, n: int, chunk: int = 1 << 16) -> list[dict]:
+    """Last ``n`` JSON lines of a file that may still be growing (a torn last line is skipped)."""
+    if not path.exists():
+        return []
+    with path.open("rb") as f:
+        f.seek(0, 2)
+        end = pos = f.tell()
+        data = b""
+        while pos > 0 and data.count(b"\n") <= n:
+            pos = max(0, pos - chunk)
+            f.seek(pos)
+            data = f.read(end - pos)
+    lines = data.split(b"\n")
+    if pos > 0:
+        lines = lines[1:]  # first line is partial
+    out = []
+    for ln in lines[-(n + 1):]:
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            continue
+    return out[-n:]
 
 
 def _ws_queue_put(q: asyncio.Queue, msg: dict) -> None:
@@ -86,12 +115,26 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             "session": None if s is None else {
                 "participant_id": s["meta"]["participant_id"], "session_id": s["meta"]["session_id"],
                 "ended": s["ended"], "state": s["state"], "meta": s["meta"],
-                "last_verify": s.get("last_verify"), "headset_deleted": bool(s.get("headset_deleted"))},
+                "last_verify": s.get("last_verify"), "headset_deleted": bool(s.get("headset_deleted")),
+                "started_at": s.get("started_at")},
         }
 
     @app.get("/api/state")
     async def get_state():
         return state()
+
+    @app.get("/api/recent")
+    async def recent():
+        """Recent live samples and events of the current session, so a reloaded dashboard can backfill."""
+        s = link.session
+        if not s:
+            return {"samples": [], "events": [], "sample_age_s": None}
+        d: Path = s["live_dir"]
+        samples = _tail_jsonl(d / "live_samples.jsonl", RECENT_SAMPLES)
+        events = _tail_jsonl(d / "live_events.jsonl", RECENT_EVENTS)
+        sp = d / "live_samples.jsonl"
+        age = max(0.0, time.time() - sp.stat().st_mtime) if sp.exists() else None
+        return {"samples": samples, "events": events, "sample_age_s": age}
 
     @app.get("/api/participants")
     async def participants():
@@ -144,6 +187,7 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
                 raise HTTPException(422, str(e)) from None
             link.begin_session(meta, store.live_dir(body.participant_id, sid))
             link.session["raw_dir"] = raw
+            link.session["started_at"] = time.time()
             store.log("start_session", participant_id=body.participant_id, session_id=sid,
                       operator_id=body.operator_id, device_id=device_id, notes=raw.name)
             pid = body.participant_id

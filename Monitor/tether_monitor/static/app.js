@@ -1,5 +1,5 @@
 // Tether Monitor dashboard: state, API calls, WebSocket feed and wiring.
-import { LineChart } from "./charts.js";
+import { LineChart, WINDOWS } from "./charts.js";
 import { IslandMap } from "./map.js";
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +30,9 @@ const S = {
   edited: false,         // order editor overrides the computed plan
   events: [],
   filter: "all",
+  query: "",
+  open: new Set(),       // expanded event rows (by key)
+  reportIssuesOnly: true,
 };
 
 // ------------------------------------------------------------------ API
@@ -101,16 +104,16 @@ function onMessage(m) {
 
 // ------------------------------------------------------------------ live data
 const charts = {
-  head: new LineChart($("ch-head"), { series: [{ key: "v", color: "--c-head" }], minRange: 0.5, decimals: 2 }),
-  ang: new LineChart($("ch-ang"), { series: [{ key: "v", color: "--c-ang" }], minRange: 60 }),
-  ctrl: new LineChart($("ch-ctrl"), { series: [{ key: "l", color: "--c-left" }, { key: "r", color: "--c-right" }],
-    minRange: 0.5, decimals: 2 }),
+  head: new LineChart($("ch-head"), { series: [{ key: "v" }], minRange: 0.5, decimals: 2, unit: " m/s" }),
+  ang: new LineChart($("ch-ang"), { series: [{ key: "v" }], minRange: 60, decimals: 0, unit: "°/s" }),
+  ctrl: new LineChart($("ch-ctrl"), { series: [{ key: "l", label: "L" }, { key: "r", label: "R", dash: [5, 4] }],
+    minRange: 0.5, decimals: 2, unit: "" }),
 };
 const map = new IslandMap($("map"));
 const now = () => performance.now() / 1000;
 
-function onSample(m) {
-  const t = now();
+function onSample(m, at) {
+  const t = at ?? now();
   charts.head.push("v", t, m.head?.speed);
   charts.ang.push("v", t, m.head?.ang_speed);
   charts.ctrl.push("l", t, m.left?.speed);
@@ -138,17 +141,36 @@ function clearLive() {
   Object.values(charts).forEach((c) => c.clear());
   map.clear();
   S.events = [];
+  S.open.clear();
   S.paused = false;
   renderEvents();
 }
 
+// A reloaded page backfills the charts, map trail and event log from the monitor's live files.
+async function backfill() {
+  const r = await api("GET", "/api/recent");
+  if (!r.ok || !r.data) return;
+  const { samples = [], events = [], sample_age_s: age } = r.data;
+  if (samples.length && typeof age === "number") {
+    const last = samples[samples.length - 1].t;
+    const t = now();
+    for (const m of samples) if (typeof m.t === "number") onSample(m, t - age - (last - m.t));
+  }
+  if (events.length && !S.events.length) {
+    for (const m of events) addEvent(m, typeof m.t_utc_ms === "number" ? new Date(m.t_utc_ms) : new Date());
+    renderEvents();
+    renderSession();
+  }
+}
+
 // ------------------------------------------------------------------ events
-function addEvent(m) {
+let evSeq = 0;
+function addEvent(m, at) {
   if (m.event === "app_paused") S.paused = true;
   if (m.event === "app_resumed") S.paused = false;
-  S.events.unshift({ ...m, _at: new Date() });
+  S.events.unshift({ ...m, _at: at || new Date(), _k: ++evSeq });
   if (S.events.length > MAX_EVENTS) S.events.length = MAX_EVENTS;
-  if (S.filter === "all" || m.action_source === S.filter) {
+  if (!at && eventMatches(S.events[0])) {
     const list = $("ev-list");
     const li = eventRow(S.events[0]);
     li.classList.add("fresh");
@@ -156,7 +178,39 @@ function addEvent(m) {
     while (list.children.length > MAX_EVENTS) list.lastChild.remove();
     $("ev-empty").hidden = true;
   }
+  if (!at) renderEventCounts(true);
   if (m.event === "app_paused" || m.event === "app_resumed") renderSession();
+}
+
+function eventText(e) {
+  return [e.event, e.object_id, e.action_source, e.task_id, e.phase, e.details_json].join(" ").toLowerCase();
+}
+
+function eventMatches(e) {
+  const src = SOURCES[e.action_source] ? e.action_source : "system";
+  return (S.filter === "all" || src === S.filter) && (!S.query || eventText(e).includes(S.query));
+}
+
+function renderEventCounts(bump) {
+  const n = { all: S.events.length, human: 0, agent: 0, operator: 0, system: 0 };
+  for (const e of S.events) n[SOURCES[e.action_source] ? e.action_source : "system"]++;
+  for (const chip of $("ev-filters").children) {
+    let c = chip.querySelector(".n");
+    if (!c) { c = document.createElement("span"); c.className = "n"; chip.append(c); }
+    c.textContent = n[chip.dataset.src] ?? 0;
+  }
+  const count = $("ev-count");
+  count.textContent = S.events.length;
+  if (bump) { count.classList.remove("bump"); void count.offsetWidth; count.classList.add("bump"); }
+}
+
+function highlight(el, text) {
+  const q = S.query;
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) { el.textContent = text; return; }
+  const mk = document.createElement("mark");
+  mk.textContent = text.slice(i, i + q.length);
+  el.append(text.slice(0, i), mk, text.slice(i + q.length));
 }
 
 function eventRow(e) {
@@ -168,7 +222,7 @@ function eventRow(e) {
   body.className = "e";
   const b = document.createElement("b");
   const name = String(e.event || "event").replace(/_/g, " ");
-  b.textContent = name.charAt(0).toUpperCase() + name.slice(1);
+  highlight(b, name.charAt(0).toUpperCase() + name.slice(1));
   body.append(b);
   let extra = e.object_id || "";
   if (e.event === "trial_marked_bad") {
@@ -177,7 +231,7 @@ function eventRow(e) {
   if (extra) {
     const o = document.createElement("span");
     o.className = "obj";
-    o.textContent = extra;
+    highlight(o, String(extra));
     body.append(o);
   }
   const src = document.createElement("span");
@@ -185,17 +239,41 @@ function eventRow(e) {
   src.className = `src ${s}`;
   src.textContent = SOURCES[s];
   li.append(t, body, src);
+  li.title = "Click for details";
+  const toggle = () => {
+    const open = li.querySelector(".detail");
+    if (open) { open.remove(); S.open.delete(e._k); return; }
+    S.open.add(e._k);
+    const d = document.createElement("div");
+    d.className = "detail";
+    let details = e.details_json;
+    try { details = JSON.stringify(JSON.parse(e.details_json || "{}"), null, 1); } catch { /* raw */ }
+    const rows = [["phase", e.phase], ["task", e.task_id], ["immersion", e.condition_id], ["input", e.input_mode],
+      ["object", e.object_id], ["delegation", e.delegation_permission], ["frame", e.frame],
+      ["t_unity", typeof e.t_unity === "number" ? e.t_unity.toFixed(3) : e.t_unity]]
+      .filter(([, v]) => v !== undefined && v !== "" && v !== null && v !== "none");
+    d.textContent = rows.map(([k, v]) => `${k.padEnd(11)}${v}`).join("\n")
+      + (details && details !== "{}" ? `\n${"details".padEnd(11)}${details}` : "");
+    li.append(d);
+  };
+  li.addEventListener("click", toggle);
+  if (S.open.has(e._k)) toggle();
   return li;
 }
 
 function renderEvents() {
   const list = $("ev-list");
-  list.replaceChildren(...S.events
-    .filter((e) => S.filter === "all" || e.action_source === S.filter)
-    .map(eventRow));
+  list.replaceChildren(...S.events.filter(eventMatches).map(eventRow));
   $("ev-empty").hidden = list.children.length > 0;
-  $("ev-empty").textContent = S.events.length ? "No events from this source yet." : "No events yet.";
+  $("ev-empty").textContent = !S.events.length ? "No events yet."
+    : S.query ? `Nothing matches "${S.query}".` : "No events from this source yet.";
+  renderEventCounts(false);
 }
+
+$("ev-search").addEventListener("input", (e) => {
+  S.query = e.target.value.trim().toLowerCase();
+  renderEvents();
+});
 
 $("ev-filters").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
@@ -238,8 +316,17 @@ function setHandLights(left, right) {
 function renderConnection() {
   const st = S.server;
   const connected = !!st?.connected;
-  $("pair-code").textContent = st?.pair || "----";
-  document.querySelector(".pair").classList.toggle("connected", connected);
+  const code = st?.pair || "----";
+  const pc = $("pair-code");
+  if (pc.dataset.code !== code) { // animate each digit in when the code changes
+    pc.dataset.code = code;
+    pc.replaceChildren(...[...code].map((ch, i) => {
+      const d = document.createElement("span");
+      d.className = "d"; d.textContent = ch; d.style.animationDelay = `${i * 60}ms`;
+      return d;
+    }));
+  }
+  $("pair").classList.toggle("connected", connected);
   $("pair-hint").textContent = connected ? "Headset paired." : "Enter this code on the headset to connect.";
   const status = $("conn-status");
   status.replaceChildren();
@@ -261,11 +348,13 @@ function renderStatus() {
   if (st && typeof st.fps === "number") {
     fps.textContent = Math.round(st.fps);
     fps.className = `big ${st.fps < 72 ? "bad" : st.fps < 85 ? "meh" : ""}`;
-  } else { fps.textContent = "-"; fps.className = "big"; }
+    $("m-fps").style.width = `${Math.min(100, (st.fps / 90) * 100)}%`;
+  } else { fps.textContent = "-"; fps.className = "big"; $("m-fps").style.width = "0"; }
   if (st && typeof st.tracking_lost_pct === "number") {
     lost.textContent = st.tracking_lost_pct.toFixed(1);
     lost.className = `big ${st.tracking_lost_pct > 20 ? "bad" : st.tracking_lost_pct > 5 ? "meh" : ""}`;
-  } else { lost.textContent = "-"; lost.className = "big"; }
+    $("m-lost").style.width = `${Math.min(100, st.tracking_lost_pct)}%`;
+  } else { lost.textContent = "-"; lost.className = "big"; $("m-lost").style.width = "0"; }
   $("conn-input").textContent = st ? INPUTS[st.input_mode] || st.input_mode || "-" : "-";
   map.setInputMode(st?.input_mode || null);
   if (st?.hands_tracked) setHandLights(!!st.hands_tracked.left, !!st.hands_tracked.right);
@@ -317,6 +406,7 @@ function renderSession() {
     pill.className = "pill idle";
     pill.textContent = `Ended ${s.participant_id} · ${s.session_id}`;
     $("after-who").textContent = `${s.participant_id} · ${s.session_id}`;
+    renderSteps();
   } else {
     pill.className = "pill idle";
     pill.textContent = "No session";
@@ -650,6 +740,18 @@ function renderReport(rep) {
     return li;
   }));
   $("btn-delete").hidden = st !== "verified";
+  $("report").classList.toggle("issues-only", S.reportIssuesOnly && checks.some((c) => !c.ok));
+  renderSteps();
+}
+
+function renderSteps() {
+  const s = S.server?.session;
+  const verified = s?.last_verify === "verified";
+  const deleted = !!s?.headset_deleted;
+  const set = (id, done, current) => { $(id).classList.toggle("done", done); $(id).classList.toggle("now", current); };
+  set("step-pull", verified, !verified);
+  set("step-delete", deleted, verified && !deleted);
+  set("step-next", false, deleted);
 }
 
 function initAfter() {
@@ -661,6 +763,7 @@ function initAfter() {
     const r = await api("POST", "/api/session/pull_verify", {});
     if (r.status === 501) return showMsg("after-msg", NOT_YET, "warn");
     if (!r.ok) return showMsg("after-msg", r.message || `Error ${r.status}`, "err");
+    await refreshState();
     const rep = r.data?.report || r.data || {};
     renderReport(rep);
     const st = rep.status;
@@ -682,6 +785,8 @@ function initAfter() {
       if (!r.ok) return showMsg("after-msg", r.message || `Error ${r.status}`, "err");
       showMsg("after-msg", r.data?.message || "Headset copy deleted.", "ok");
       btn.hidden = true;
+      await refreshState();
+      renderSteps();
     });
   });
   $("btn-new").addEventListener("click", () => {
@@ -697,13 +802,153 @@ function initAfter() {
   });
 }
 
+// ------------------------------------------------------------------ interaction polish
+function toast(text) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = text;
+  $("toasts").append(t);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 300); }, 1800);
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("tether.theme", theme); } catch { /* private mode */ }
+}
+function toggleTheme() {
+  const cur = document.documentElement.dataset.theme || "dark";
+  setTheme(cur === "dark" ? "light" : "dark");
+  toast(cur === "dark" ? "Light" : "Dark");
+}
+
+function setChartWindow(w) {
+  for (const c of Object.values(charts)) c.window = w;
+  for (const b of $("ch-window").children) b.classList.toggle("on", Number(b.dataset.w) === w);
+  try { localStorage.setItem("tether.window", String(w)); } catch { /* ignore */ }
+}
+
+function toggleFreeze() {
+  const frozen = Object.values(charts).some((c) => c.frozenAt !== null);
+  const t = now();
+  for (const c of Object.values(charts)) c.setFrozen(frozen ? null : t);
+  toast(frozen ? "Charts live" : "Charts frozen");
+}
+
+function renderMapTools() { $("map-follow").classList.toggle("on", map.follow); }
+
+function initInteractions() {
+  $("btn-theme").addEventListener("click", toggleTheme);
+  $("btn-keys").addEventListener("click", () => $("keys").showModal());
+  $("keys-close").addEventListener("click", () => $("keys").close());
+  $("keys").addEventListener("click", (e) => { if (e.target === $("keys")) $("keys").close(); });
+
+  $("pair").addEventListener("click", async () => {
+    const code = S.server?.pair;
+    if (!code) return;
+    try { await navigator.clipboard.writeText(code); toast(`Pairing code ${code} copied`); }
+    catch { toast(`Pairing code: ${code}`); }
+  });
+
+  $("ch-window").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) setChartWindow(Number(b.dataset.w));
+  });
+  const saved = Number(localStorage.getItem("tether.window"));
+  setChartWindow(WINDOWS.includes(saved) ? saved : 30);
+
+  map.onView = renderMapTools;
+  $("map-in").addEventListener("click", () => map.zoomBy(1.35));
+  $("map-out").addEventListener("click", () => map.zoomBy(1 / 1.35));
+  $("map-reset").addEventListener("click", () => map.resetView());
+  $("map-follow").addEventListener("click", () => map.setFollow(!map.follow));
+  $("map-layers").addEventListener("click", (e) => {
+    const b = e.target.closest(".layer");
+    if (!b) return;
+    const on = !b.classList.contains("on");
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+    map.layers[b.dataset.layer] = on;
+  });
+
+  $("report-filter").addEventListener("click", (e) => {
+    const b = e.target.closest(".chip");
+    if (!b) return;
+    S.reportIssuesOnly = b.dataset.f === "issues";
+    for (const c of $("report-filter").children) c.classList.toggle("on", c === b);
+    $("report").classList.toggle("issues-only", S.reportIssuesOnly);
+  });
+
+  // pointer spotlight on cards, and a ripple on every button press
+  document.addEventListener("pointermove", (e) => {
+    const card = e.target.closest?.(".card");
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    card.style.setProperty("--my", `${e.clientY - r.top}px`);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    const btn = e.target.closest?.(".btn");
+    if (!btn || btn.disabled) return;
+    const r = btn.getBoundingClientRect();
+    const size = Math.max(r.width, r.height);
+    const rp = document.createElement("span");
+    rp.className = "ripple";
+    rp.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
+    btn.append(rp);
+    setTimeout(() => rp.remove(), 600);
+  });
+
+  // keyboard shortcuts (never while typing, never with a dialog open)
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = e.target.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
+      if (e.key === "Escape") e.target.blur();
+      return;
+    }
+    if ($("dlg").open || $("keys").open) return;
+    const active = !$("card-controls").hidden;
+    const press = (id) => { const b = $(id); if (!b.disabled && !b.hidden) { b.click(); b.focus(); } };
+    switch (e.key) {
+      case "?": $("keys").showModal(); break;
+      case "t": case "T": toggleTheme(); break;
+      case "/": e.preventDefault(); $("ev-search").focus(); break;
+      case " ": e.preventDefault(); toggleFreeze(); break;
+      case "f": case "F": map.setFollow(!map.follow); break;
+      case "+": case "=": map.zoomBy(1.35); break;
+      case "-": case "_": map.zoomBy(1 / 1.35); break;
+      case "0": map.resetView(); break;
+      case "p": case "P": if (active) press("btn-pause"); break;
+      case "r": case "R": if (active) press("btn-resume"); break;
+      case "s": case "S": if (active) press("btn-skip"); break;
+      case "b": case "B": if (active) press("btn-bad"); break;
+      case "e": case "E": if (active) press("btn-end"); break;
+      default: return;
+    }
+  });
+
+  // clock + elapsed session time
+  const pad = (n) => String(n).padStart(2, "0");
+  setInterval(() => {
+    const d = new Date();
+    $("clock").textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const s = S.server?.session;
+    if (s?.started_at && !s.ended) {
+      const sec = Math.max(0, Math.floor(Date.now() / 1000 - s.started_at));
+      const h = Math.floor(sec / 3600);
+      $("ctl-elapsed").textContent = `${h ? `${h}:` : ""}${pad(Math.floor(sec / 60) % 60)}:${pad(sec % 60)}`;
+    }
+  }, 500);
+}
+
 // ------------------------------------------------------------------ boot
 initSetup();
 initControls();
 initAfter();
+initInteractions();
 renderAll();
 renderEvents();
-refreshState();
+refreshState().then(backfill);
 loadParticipants();
 connectWS();
 setInterval(refreshState, 4000);

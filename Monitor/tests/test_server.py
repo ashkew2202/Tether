@@ -367,3 +367,27 @@ async def test_reconnect_after_force_end_stores_but_not_active(live):
     s = (await state(live))["session"]
     assert s["ended"] is True
     w2.close()
+
+
+def test_tail_jsonl_skips_torn_line(tmp_path):
+    from tether_monitor.server import _tail_jsonl
+    p = tmp_path / "x.jsonl"
+    p.write_text("".join(json.dumps({"i": i}) + "\n" for i in range(5000)) + '{"torn":', encoding="utf-8")
+    got = _tail_jsonl(p, 100, chunk=512)
+    assert [g["i"] for g in got] == list(range(4900, 5000))
+    assert _tail_jsonl(tmp_path / "missing.jsonl", 10) == []
+
+
+async def test_recent_backfills_a_reloaded_dashboard(live, tmp_path):
+    assert (await live.http.get("/api/recent")).json() == {"samples": [], "events": [], "sample_age_s": None}
+    mock(live, tmp_path)
+    await until(lambda: live.link.connected)
+    assert (await live.http.post("/api/session/start", json=START)).status_code == 200
+    d = live.root / "Live" / "P001" / "S01"
+    await until(lambda: (d / "live_events.jsonl").exists() and (d / "live_samples.jsonl").exists())
+    r = (await live.http.get("/api/recent")).json()
+    assert r["samples"] and r["samples"][-1]["type"] == "sample"
+    assert r["events"] and r["events"][0]["type"] == "event"
+    assert 0 <= r["sample_age_s"] < 5
+    s = await state(live)
+    assert isinstance(s["session"]["started_at"], float)
