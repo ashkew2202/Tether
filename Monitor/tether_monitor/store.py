@@ -87,7 +87,15 @@ class DataStore:
                 if (m := re.match(r"S([0-9]{2})_", p.name))] if folder.is_dir() else []
         return max(nums, default=0) + 1
 
-    def raw_dir(self, pid, session_id, date, device_id, condition_order, input_order="") -> Path:
+    def raw_dir(self, pid, session_id, date, device_id, condition_order, input_order) -> Path:
+        if not isinstance(session_id, str) or not re.fullmatch(r"S[0-9]{2}", session_id):
+            raise ValueError("Session ID must be S and 2 digits, e.g. S01.")
+        if not isinstance(date, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date):
+            raise ValueError("Date must look like 2026-12-08.")
+        if condition_order not in ("HL", "LH"):
+            raise ValueError("Condition order must be HL or LH.")
+        if input_order not in ("CH", "HC"):
+            raise ValueError("Input order must be CH or HC.")
         return self.root / "Raw" / pid / f"{session_id}_{date}_{device_id}_{condition_order}{input_order}"
 
     def live_dir(self, pid, session_id) -> Path:
@@ -95,12 +103,14 @@ class DataStore:
 
     def reserve_session(self, meta: dict) -> Path:
         pid, sid = meta["participant_id"], meta["session_id"]
+        if not isinstance(sid, str) or not re.fullmatch(r"S[0-9]{2}", sid):
+            raise ValueError("Session ID must be S and 2 digits, e.g. S01.")
         validate_ids(pid, int(sid[1:]), meta.get("operator_id", "OP00"), meta["device_id"])
         existing = list((self.root / "Raw" / pid).glob(f"{sid}_*")) if (self.root / "Raw" / pid).is_dir() else []
         if existing:
             raise SessionExistsError(f"Session {sid} for {pid} already exists; nothing was overwritten.")
         date = meta.get("date") or str(meta.get("started_utc", ""))[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        path = self.raw_dir(pid, sid, date, meta["device_id"], meta["condition_order"], meta.get("input_order", ""))
+        path = self.raw_dir(pid, sid, date, meta["device_id"], meta["condition_order"], meta.get("input_order"))
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             path.mkdir()

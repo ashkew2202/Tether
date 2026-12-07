@@ -112,3 +112,25 @@ def test_read_only_after_mark(tmp_path):
     # allow cleanup
     for f in (d / "head.csv", d / "sub" / "a.csv"):
         os.chmod(f, stat.S_IWRITE)
+
+
+@pytest.mark.parametrize("change", [
+    {"input_order": None}, {"input_order": "XX"}, {"condition_order": "HH"},
+    {"session_id": "S1"}, {"date": "08-12-2026"}])
+def test_reserve_rejects_bad_fields(tmp_path, change):
+    s = DataStore(tmp_path)
+    s.ensure_layout()
+    meta = make_meta()
+    meta.update(change)
+    with pytest.raises(ValueError):
+        s.reserve_session(meta)
+    assert not (tmp_path / "Raw" / "P001").exists() or not list((tmp_path / "Raw" / "P001").iterdir())
+
+
+def test_reserve_missing_input_order_key(tmp_path):
+    s = DataStore(tmp_path)
+    s.ensure_layout()
+    meta = make_meta()
+    del meta["input_order"]
+    with pytest.raises(ValueError):
+        s.reserve_session(meta)
