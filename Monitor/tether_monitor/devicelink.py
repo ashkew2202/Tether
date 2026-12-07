@@ -124,7 +124,7 @@ class DeviceLink:
     def begin_session(self, meta: dict, live_dir: Path) -> None:
         self._close_files()
         live_dir.mkdir(parents=True, exist_ok=True)
-        self.session = {"meta": meta, "live_dir": live_dir, "ended": False}
+        self.session = {"meta": meta, "live_dir": live_dir, "ended": False, "state": "pending"}
 
     def clear_session(self) -> None:
         self._close_files()
@@ -140,8 +140,10 @@ class DeviceLink:
 
     def _store_live(self, msg: dict) -> None:
         name = LIVE_FILES.get(msg["type"])
-        if not name or not self.session or self.session["ended"]:
+        if not name or not self.session:
             return
+        if self.session["ended"] and msg["type"] != "chain":
+            return  # the headset may still flush chain entries after closing
         try:
             f = self._files.get(name)
             if f is None:
@@ -226,22 +228,39 @@ class DeviceLink:
                         fut.set_exception(DeviceNotConnected("The headset connection dropped."))
                 self._emit({"type": "connection", "connected": False, "device": None})
 
+    def confirm_session(self) -> None:
+        s = self.session
+        if s and s["state"] != "recording":
+            s["state"] = "recording"
+            m = s["meta"]
+            try:
+                self.store.set_status(m["participant_id"], m["session_id"], "recording")
+            except OSError:
+                log.exception("could not update index")
+
     def _dispatch(self, msg: dict) -> None:
         t = msg["type"]
+        s = self.session
         if t == "ack":
             fut = self._acks.get(msg["cmd"])
             if fut and not fut.done():
                 fut.set_result(msg)
+            elif msg["cmd"] == "start_session" and msg["ok"] and s and s["state"] == "unconfirmed":
+                self.confirm_session()  # late ack for a start we had given up waiting on
             return
         if t == "status":
             self.status = msg
-        elif t == "session_closed" and self.session and not self.session["ended"]:
-            self.session["ended"] = True
-            m = self.session["meta"]
+            if s and s["state"] == "unconfirmed" and msg.get("session_uid") and not s["ended"]:
+                self.confirm_session()
+        elif t == "session_closed" and s and not s["ended"]:
+            s["ended"] = True
+            m = s["meta"]
             try:
+                (s["live_dir"] / "session_closed.json").write_text(
+                    json.dumps(msg, ensure_ascii=False, indent=1), encoding="utf-8")
                 self.store.set_status(m["participant_id"], m["session_id"], "closed")
             except OSError:
-                log.exception("could not update index")
+                log.exception("could not persist session_closed")
         else:
             self._store_live(msg)
         self._emit(msg)

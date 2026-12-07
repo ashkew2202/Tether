@@ -40,13 +40,17 @@ class MarkBody(BaseModel):
 
 
 def _ws_queue_put(q: asyncio.Queue, msg: dict) -> None:
+    """Never let a slow browser block the link; shed samples before anything else."""
     if q.full():
-        if msg["type"] == "sample":
-            return
-        try:
-            q.get_nowait()
-        except asyncio.QueueEmpty:
-            pass
+        dq = q._queue  # type: ignore[attr-defined]
+        for i, m in enumerate(dq):
+            if m["type"] == "sample":
+                del dq[i]
+                break
+        else:
+            if msg["type"] == "sample":
+                return
+            dq.popleft()
     q.put_nowait(msg)
 
 
@@ -74,7 +78,7 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             "tcp_port": link.tcp_port, "status": link.status,
             "session": None if s is None else {
                 "participant_id": s["meta"]["participant_id"], "session_id": s["meta"]["session_id"],
-                "ended": s["ended"], "meta": s["meta"]},
+                "ended": s["ended"], "state": s["state"], "meta": s["meta"]},
         }
 
     @app.get("/api/state")
@@ -96,6 +100,10 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
         async with start_lock:
             if not link.connected:
                 raise HTTPException(409, "No headset is connected.")
+            cur = link.session
+            if cur and not cur["ended"]:
+                raise HTTPException(409, f"Session {cur['meta']['session_id']} for {cur['meta']['participant_id']} "
+                                    "is still active. End it first.")
             if body.session_kind not in SESSION_KINDS:
                 raise HTTPException(422, f"session_kind must be one of {', '.join(SESSION_KINDS)}.")
             try:
@@ -129,17 +137,25 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             link.begin_session(meta, store.live_dir(body.participant_id, sid))
             store.log("start_session", participant_id=body.participant_id, session_id=sid,
                       operator_id=body.operator_id, device_id=device_id, notes=raw.name)
+            pid = body.participant_id
             try:
                 ack = await link.send({"type": "start_session", **meta})
-            except (DeviceNotConnected, asyncio.TimeoutError) as e:
-                store.set_status(body.participant_id, sid, "start_failed")
-                link.clear_session()
-                raise HTTPException(504, str(e) or "The headset did not answer in time.") from None
+            except (DeviceNotConnected, asyncio.TimeoutError):
+                # The headset may be recording anyway: keep routing live data to this session.
+                link.session["state"] = "unconfirmed"
+                store.set_status(pid, sid, "start_unconfirmed")
+                raise HTTPException(504, "The headset did not confirm the start. Check the headset: it may be "
+                                    "recording. Live data is still being stored for this session.") from None
             if not ack["ok"]:
-                store.set_status(body.participant_id, sid, "start_failed")
+                try:
+                    await link.send({"type": "end_session"})  # best effort
+                except (DeviceNotConnected, asyncio.TimeoutError):
+                    pass
+                store.set_status(pid, sid, "start_failed")
                 link.clear_session()
-                raise HTTPException(502, f"Headset refused to start: {ack['message']}")
-            store.set_status(body.participant_id, sid, "recording")
+                raise HTTPException(502, f"Headset refused to start: {ack['message']}. "
+                                    "Check the headset before trying again.")
+            link.confirm_session()
             return {"ok": True, "meta": meta, "raw_folder": raw.name}
 
     @app.post("/api/session/pull_verify")
@@ -164,6 +180,9 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
         except asyncio.TimeoutError:
             raise HTTPException(504, "The headset did not answer in time.") from None
         s = link.session
+        if s and action == "end" and ack["ok"] and s["state"] == "unconfirmed":
+            s["ended"] = True  # operator ended a start we never confirmed
+            store.set_status(s["meta"]["participant_id"], s["meta"]["session_id"], "closed")
         if s:
             store.log(COMMANDS[action], participant_id=s["meta"]["participant_id"],
                       session_id=s["meta"]["session_id"], operator_id=s["meta"]["operator_id"],

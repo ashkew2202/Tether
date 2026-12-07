@@ -95,11 +95,20 @@ async def test_start_session_counterbalanced(live, tmp_path):
     mock(live, tmp_path)
     await until(lambda: live.link.connected)
     got = {}
-    for pid in ("P001", "P002", "P003"):
-        r = await live.http.post("/api/session/start", json={**START, "participant_id": pid})
+
+    async def cycle(body):
+        # one session at a time: end it, let the mock close and drop, then reconnect
+        r = await live.http.post("/api/session/start", json=body)
         assert r.status_code == 200, r.text
-        got[pid] = r.json()
-        # headset is already running a session in the mock; only first start is needed to ack
+        assert (await live.http.post("/api/session/end")).status_code == 200
+        await until(lambda: live.link.session["ended"])
+        await until(lambda: not live.link.connected)
+        mock(live, tmp_path)
+        await until(lambda: live.link.connected)
+        return r.json()
+
+    for pid in ("P001", "P002", "P003"):
+        got[pid] = await cycle({**START, "participant_id": pid})
     m1, m2, m3 = got["P001"]["meta"], got["P002"]["meta"], got["P003"]["meta"]
     assert (m1["condition_order"], m1["input_order"]) == ("HL", "CH")
     assert (m2["condition_order"], m2["input_order"]) == ("LH", "CH")
@@ -107,9 +116,8 @@ async def test_start_session_counterbalanced(live, tmp_path):
     assert m1["session_id"] == "S01" and m1["device_id"] == "mock-quest3"
     assert got["P001"]["raw_folder"].endswith("_mock-quest3_HLCH")
     assert (live.root / "Raw" / "P001" / got["P001"]["raw_folder"]).is_dir()
-    ov = await live.http.post("/api/session/start", json={
-        **START, "participant_id": "P004", "condition_order": "HL", "input_order": "HC"})
-    assert ov.json()["meta"]["condition_order"] == "HL" and ov.json()["meta"]["input_order"] == "HC"
+    ov = await cycle({**START, "participant_id": "P004", "condition_order": "HL", "input_order": "HC"})
+    assert ov["meta"]["condition_order"] == "HL" and ov["meta"]["input_order"] == "HC"
     bad = await live.http.post("/api/session/start", json={**START, "participant_id": "Ansh"})
     assert bad.status_code == 422
     bad = await live.http.post("/api/session/start", json={**START, "participant_id": "P005", "operator_id": "Bob"})
@@ -125,6 +133,11 @@ async def test_start_refuses_existing_session(live, tmp_path):
     mock(live, tmp_path)
     await until(lambda: live.link.connected)
     assert (await live.http.post("/api/session/start", json={**START, "session_number": 1})).status_code == 200
+    assert (await live.http.post("/api/session/end")).status_code == 200
+    await until(lambda: live.link.session["ended"])
+    await until(lambda: not live.link.connected)
+    mock(live, tmp_path)
+    await until(lambda: live.link.connected)
     before = sorted(p.name for p in (live.root / "Raw" / "P001").iterdir())
     r = await live.http.post("/api/session/start", json={**START, "session_number": 1})
     assert r.status_code == 409
@@ -208,3 +221,90 @@ async def test_subnet_check(live):
     assert live.link._allowed("127.0.0.1")
     assert live.link._allowed("192.168.1.20")
     assert not live.link._allowed("8.8.8.8")
+
+
+async def test_start_while_active_409(live, tmp_path):
+    mock(live, tmp_path)
+    await until(lambda: live.link.connected)
+    assert (await live.http.post("/api/session/start", json=START)).status_code == 200
+    r = await live.http.post("/api/session/start", json={**START, "participant_id": "P002"})
+    assert r.status_code == 409
+    s = await state(live)
+    assert s["session"]["participant_id"] == "P001"
+    assert not (live.root / "Raw" / "P002").exists()
+
+
+async def test_unacked_start_keeps_routing(live):
+    r, w = await hello_raw(live)  # raw socket never acks
+    await until(lambda: live.link.connected)
+    old_send = live.link.send
+
+    async def quick(cmd, timeout=0.3):
+        return await old_send(cmd, timeout)
+    live.link.send = quick
+    resp = await live.http.post("/api/session/start", json=START)
+    live.link.send = old_send
+    assert resp.status_code == 504 and "Check the headset" in resp.json()["detail"]
+    s = (await state(live))["session"]
+    assert s["state"] == "unconfirmed"
+    assert "start_unconfirmed" in (live.root / "Participants_Index.csv").read_text()
+    # data keeps flowing into the live files
+    w.write(protocol.encode({"type": "chain", "file": "head.csv", "n": 1, "bytes": 5, "hash": "ab"}))
+    await w.drain()
+    d = live.root / "Live" / "P001" / "S01"
+    await until(lambda: (d / "hashchain.jsonl").exists())
+    # a status carrying a session uid confirms it
+    w.write(protocol.encode({"type": "status", "phase": "task", "condition_id": "high", "task_id": "none",
+                             "input_mode": "controllers", "hands_tracked": {"left": 1, "right": 1},
+                             "progress": 0.1, "fps": 90, "tracking_lost_pct": 0, "session_uid": "abc"}))
+    await w.drain()
+    await until(lambda: live.link.session["state"] == "recording")
+    assert "recording" in (live.root / "Participants_Index.csv").read_text()
+    w.close()
+
+
+async def test_garbage_and_oversized_lines_survive(live):
+    r, w = await hello_raw(live)
+    await until(lambda: live.link.connected)
+    w.write(b"not json at all\n{\"type\":\"nope\"}\n\xff\xfe\n")
+    await w.drain()
+    await asyncio.sleep(0.1)
+    assert live.link.connected
+    w.write(b"x" * (9 * 1024 * 1024) + b"\n")
+    try:
+        await w.drain()
+    except (ConnectionError, OSError):
+        pass
+    await until(lambda: not live.link.connected)
+    assert (await state(live))["connected"] is False
+    r2, w2 = await hello_raw(live)  # server still accepts a headset
+    await until(lambda: live.link.connected)
+    w2.close()
+
+
+async def test_chain_after_session_closed_is_stored(live):
+    r, w = await hello_raw(live)
+    await until(lambda: live.link.connected)
+    live.link.begin_session({"participant_id": "P001", "session_id": "S01"}, live.root / "Live" / "P001" / "S01")
+    w.write(protocol.encode({"type": "session_closed", "session_uid": "u", "manifest": {"closed": True}}))
+    w.write(protocol.encode({"type": "chain", "file": "head.csv", "n": 9, "bytes": 5, "hash": "ab"}))
+    w.write(protocol.encode({"type": "sample", "t": 1.0, "head": {}, "left": {}, "right": {}, "gaze": {}, "hands": {}}))
+    await w.drain()
+    d = live.root / "Live" / "P001" / "S01"
+    await until(lambda: (d / "hashchain.jsonl").exists())
+    assert json.loads((d / "session_closed.json").read_text())["manifest"] == {"closed": True}
+    assert '"n":9' in (d / "hashchain.jsonl").read_text()
+    await asyncio.sleep(0.1)
+    assert not (d / "live_samples.jsonl").exists()
+    w.close()
+
+
+def test_ws_queue_sheds_samples_first():
+    from tether_monitor.server import _ws_queue_put
+    q = asyncio.Queue(maxsize=3)
+    for m in ({"type": "event"}, {"type": "sample", "i": 1}, {"type": "status"}):
+        _ws_queue_put(q, m)
+    _ws_queue_put(q, {"type": "connection"})
+    assert [m["type"] for m in q._queue] == ["event", "status", "connection"]
+    _ws_queue_put(q, {"type": "sample"})
+    assert [m["type"] for m in q._queue] == ["event", "status", "connection"]
