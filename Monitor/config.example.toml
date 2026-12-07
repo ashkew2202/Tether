@@ -1,0 +1,8 @@
+# Copy to config.toml (git-ignored) and edit. All keys optional.
+data_root = "C:/Users/Ansh/Documents/Metaverse SOP/Tether_Data"  # must be outside git
+adb_path = "adb"
+tcp_port = 47000
+beacon_port = 47001
+http_port = 8765
+allowed_subnet = "192.168.0.0/16"
+headset_sessions_dir = "/sdcard/Android/data/com.tether.vr/files/sessions"

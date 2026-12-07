@@ -1,0 +1,18 @@
+#!/bin/bash
+# Block participant data from being committed.
+# Allowed only under docs/test_vectors/ and Monitor/tests/fixtures/.
+bad=""
+while IFS= read -r f; do
+  case "$f" in
+    docs/test_vectors/*|Monitor/tests/fixtures/*) continue ;;
+  esac
+  base="${f##*/}"
+  case "$base" in
+    *.csv|*.jsonl|meta.json|manifest.json) bad="$bad\n  $f" ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+if [ -n "$bad" ]; then
+  printf "Commit blocked: participant data files must not be committed:%b\n" "$bad" >&2
+  exit 1
+fi
+exit 0
