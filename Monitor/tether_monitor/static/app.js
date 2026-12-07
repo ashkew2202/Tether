@@ -309,8 +309,9 @@ function renderSession() {
     const tag = $("ctl-state");
     tag.textContent = unconfirmed ? "headset has not confirmed" : S.paused ? "paused" : "recording";
     tag.className = `tag ${unconfirmed ? "warn" : S.paused ? "warn" : "rec"}`;
-    $("btn-pause").disabled = S.paused;
-    $("btn-resume").disabled = !S.paused;
+    // Paused/recording is only known from events seen live (a reload or WS blip can miss them), so
+    // both buttons stay usable; the headset acks a redundant pause/resume harmlessly.
+    $("btn-resume").classList.toggle("primary", S.paused);
     $("btn-force").hidden = !!S.server.connected;
   } else if (s) {
     pill.className = "pill idle";
@@ -351,15 +352,19 @@ function ask({ title, body, ok = "OK", danger = false, reason = false }) {
       form.removeEventListener("submit", onSubmit);
       dlg.removeEventListener("cancel", onCancel);
       dlg.removeEventListener("close", onClose);
+      $("dlg-cancel").removeEventListener("click", onCancelClick);
       if (dlg.open) dlg.close(ok ? "ok" : "cancel");
       resolve({ ok, reason: $("dlg-reason").value.trim() });
     };
-    const onSubmit = (e) => { e.preventDefault(); finish(e.submitter?.value === "ok"); };
+    // Cancel is type="button", so Enter (implicit submission, e.g. in the reason box) means OK.
+    const onSubmit = (e) => { e.preventDefault(); finish(e.submitter ? e.submitter.value === "ok" : true); };
+    const onCancelClick = () => finish(false);
     const onCancel = (e) => { e.preventDefault(); finish(false); };
     const onClose = () => finish(dlg.returnValue === "ok");
     form.addEventListener("submit", onSubmit);
     dlg.addEventListener("cancel", onCancel);
     dlg.addEventListener("close", onClose);
+    $("dlg-cancel").addEventListener("click", onCancelClick);
     dlg.returnValue = "cancel";
     dlg.showModal();
     (reason ? $("dlg-reason") : $("dlg-cancel")).focus();
@@ -649,6 +654,9 @@ function renderReport(rep) {
 
 function initAfter() {
   $("btn-pull").addEventListener("click", (e) => busy(e.currentTarget, async () => {
+    // never let a Delete button from an earlier verified result survive a new attempt
+    $("report").hidden = true;
+    $("btn-delete").hidden = true;
     showMsg("after-msg", "Copying from the headset and checking the files…", "ok");
     const r = await api("POST", "/api/session/pull_verify", {});
     if (r.status === 501) return showMsg("after-msg", NOT_YET, "warn");

@@ -58,3 +58,19 @@ def test_dashboard_wires_every_operator_endpoint():
     for action in ("pause", "resume", "skip_task", "mark_bad", "end"):
         assert f'"{action}"' in js, f"app.js has no button for {action}"
     assert "force" in js
+
+
+def test_review_guards():
+    js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    css = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    # paused state can be missed (reload, WS blip): never hard-disable Pause/Resume
+    assert not re.search(r'btn-(pause|resume)"\)\.disabled\s*=', js)
+    # a new pull & verify hides any earlier report and Delete button first
+    pull = js[js.index('$("btn-pull").addEventListener'):]
+    pull = pull[:pull.index("pull_verify")]
+    assert '$("report").hidden = true' in pull and '$("btn-delete").hidden = true' in pull
+    # Enter in the dialog (e.g. the mark-bad reason) submits OK: Cancel is not a submit button
+    assert re.search(r'<button type="button"[^>]*id="dlg-cancel"', html)
+    # dialog bodies use blank-line paragraphs, which need pre-line to render
+    assert re.search(r"#dlg-body[^{]*\{[^}]*white-space:\s*pre-line", css)

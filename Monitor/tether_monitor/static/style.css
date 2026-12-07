@@ -302,7 +302,7 @@ dialog { border: 0; border-radius: 16px; padding: 0; background: var(--card); co
 dialog::backdrop { background: rgba(20, 12, 30, .45); }
 .dlg { padding: 22px; }
 .dlg h3 { font-size: 19px; margin-bottom: 8px; }
-.dlg p { color: var(--ink-2); margin: 0 0 14px; white-space: pre-line; }
+.dlg p, #dlg-body { color: var(--ink-2); margin: 0 0 14px; white-space: pre-line; }
 .dlg-btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
 .dlg-btns .btn { min-width: 110px; }
 
