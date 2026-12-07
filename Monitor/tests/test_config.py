@@ -37,7 +37,7 @@ def test_file_overrides(tmp_path):
     assert c.http_port == 9000
 
 
-@pytest.mark.parametrize("bad", ["Ravi", "P1", "P0001"])
+@pytest.mark.parametrize("bad", ["Ravi", "P1", "P0001", "P٠٠١"])
 def test_validate_ids_rejects_names(bad):
     with pytest.raises(ValueError):
         validate_ids(bad, 1, "OP01", "quest-1")
@@ -52,6 +52,23 @@ def test_validate_ids_ok_and_other_fields():
             validate_ids(*args)
 
 
+def test_malformed_toml_raises_config_error(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("this is = = not toml\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(cfg)
+
+
+@pytest.mark.parametrize("line", ['tcp_port = "x"', "data_root = 5", 'adb_path = 1',
+                                  "http_port = true", 'allowed_subnet = 3',
+                                  'headset_sessions_dir = 3'])
+def test_wrong_types_raise_config_error(tmp_path, line):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(line + "\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_config(cfg)
+
+
 def _git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
@@ -64,12 +81,18 @@ def test_pre_commit_hook_blocks_csv(tmp_path):
     shutil.copy(HOOK, tmp_path / ".githooks" / "pre-commit")
     _git(tmp_path, "config", "core.hooksPath", ".githooks")
 
-    (tmp_path / "x.csv").write_text("a\n")
-    _git(tmp_path, "add", "x.csv")
-    assert _git(tmp_path, "commit", "-m", "bad").returncode != 0
-    _git(tmp_path, "reset", "-q")
+    for name in ["x.csv", "a.jsonl", "meta.json", "manifest.json", "DATA.CSV", "Meta.JSON", "sub/Run.JsonL"]:
+        f = tmp_path / name
+        f.parent.mkdir(exist_ok=True)
+        f.write_text("a\n")
+        _git(tmp_path, "add", name)
+        assert _git(tmp_path, "commit", "-m", "bad").returncode != 0, name
+        _git(tmp_path, "reset", "-q")
+        f.unlink()
 
-    (tmp_path / "docs" / "test_vectors").mkdir(parents=True)
-    (tmp_path / "docs" / "test_vectors" / "a.csv").write_text("a\n")
-    _git(tmp_path, "add", "docs/test_vectors/a.csv")
-    assert _git(tmp_path, "commit", "-m", "ok").returncode == 0
+    for name in ["docs/test_vectors/a.csv", "Monitor/tests/fixtures/meta.json"]:
+        f = tmp_path / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("a\n")
+        _git(tmp_path, "add", name)
+        assert _git(tmp_path, "commit", "-m", "ok").returncode == 0, name

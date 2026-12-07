@@ -34,12 +34,20 @@ def load_config(path: Path | None = None) -> Config:
     path = Path(path) if path is not None else DEFAULT_CONFIG_PATH
     raw: dict = {}
     if path.is_file():
-        with path.open("rb") as f:
-            raw = tomllib.load(f)
+        try:
+            with path.open("rb") as f:
+                raw = tomllib.load(f)
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+            raise ConfigError(f"Config file {path} is not valid TOML: {e}") from e
     fields = Config.__dataclass_fields__
     unknown = set(raw) - set(fields)
     if unknown:
         raise ConfigError(f"Unknown config keys: {', '.join(sorted(unknown))}")
+    for key, value in raw.items():
+        default = getattr(Config, key)
+        want = str if isinstance(default, (Path, str)) else int
+        if not isinstance(value, want) or isinstance(value, bool):
+            raise ConfigError(f"Config key {key} must be a {'string' if want is str else 'whole number'}.")
     for key in ("data_root", "adb_path"):
         if key in raw:
             raw[key] = Path(raw[key])
@@ -52,8 +60,8 @@ def load_config(path: Path | None = None) -> Config:
     return cfg
 
 
-_PARTICIPANT = re.compile(r"P\d{3}")
-_OPERATOR = re.compile(r"OP\d{2}")
+_PARTICIPANT = re.compile(r"P[0-9]{3}")
+_OPERATOR = re.compile(r"OP[0-9]{2}")
 _DEVICE = re.compile(r"[A-Za-z0-9_-]{1,16}")
 
 
