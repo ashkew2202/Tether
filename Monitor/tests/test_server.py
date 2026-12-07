@@ -171,15 +171,16 @@ async def test_messages_before_session_not_stored(live):
     w.close()
 
 
-async def test_commands_ack_and_501(live, tmp_path):
+async def test_commands_ack(live, tmp_path):
     assert (await live.http.post("/api/session/pause")).status_code == 409
     mock(live, tmp_path)
     await until(lambda: live.link.connected)
     r = await live.http.post("/api/session/pause")
     assert r.status_code == 200 and r.json()["ok"] is True
     assert (await live.http.post("/api/session/mark_bad", json={"reason": "x"})).status_code == 200
-    assert (await live.http.post("/api/session/pull_verify")).status_code == 501
-    assert (await live.http.post("/api/session/delete_headset_copy")).status_code == 501
+    # the session was never started: nothing to pull or delete
+    assert (await live.http.post("/api/session/pull_verify")).status_code == 409
+    assert (await live.http.post("/api/session/delete_headset_copy")).status_code == 409
 
 
 async def test_disconnect_reconnect_state(live):

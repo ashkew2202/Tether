@@ -261,6 +261,7 @@ class MockHeadset:
         self._skip = False
         self._end = False
         self._started = not wait_start
+        self.connect_retries = 30
         self._cmds: list[dict] = []
         self.ended_cleanly = False
 
@@ -344,6 +345,12 @@ class MockHeadset:
         self._last = {}
         self._wall0 = time.monotonic()
         await self._connect()
+        # live mode: the monitor may not be up yet; keep trying for a while before recording alone
+        tries = 0
+        while self.host and self.port and self._writer is None and tries < self.connect_retries:
+            tries += 1
+            await asyncio.sleep(1.0)
+            await self._connect()
 
         died = False
         for seg in plan:
@@ -450,6 +457,11 @@ class MockHeadset:
             ok, msg = True, ""
             if cmd == "start_session":
                 self._started = True
+                # adopt the operator's IDs, as the real app does, so the pulled folder matches the monitor
+                for k in ("participant_id", "session_id", "session_number", "session_kind", "operator_id"):
+                    if k in c:
+                        self.meta[k] = c[k]
+                self._write_meta(ended=None)
             elif cmd == "pause":
                 if not self._paused:
                     self._paused = True

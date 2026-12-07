@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import shutil
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -12,10 +13,13 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import adb as adbmod
 from .config import Config, validate_ids
 from .devicelink import DeviceLink, DeviceNotConnected
 from .schema import SESSION_KINDS, TASK_IDS
+from .report import write_report
 from .store import DataStore, SessionExistsError, counterbalance, participant_seq
+from .verify import verify_session
 
 STATIC_DIR = Path(__file__).parent / "static"
 COMMANDS = {"pause": "pause", "resume": "resume", "skip_task": "skip_task",
@@ -59,6 +63,8 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
     store = DataStore(config.data_root)
     link = DeviceLink(config, store, beacon_addr=beacon_addr)
     start_lock = asyncio.Lock()
+    adb_lock = asyncio.Lock()
+    adb = adbmod.Adb(config.adb_path, config.headset_sessions_dir)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -70,7 +76,7 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             await link.stop()
 
     app = FastAPI(title="Tether Monitor", lifespan=lifespan)
-    app.state.link, app.state.store, app.state.config = link, store, config
+    app.state.link, app.state.store, app.state.config, app.state.adb = link, store, config, adb
 
     def state() -> dict:
         s = link.session
@@ -79,7 +85,8 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             "tcp_port": link.tcp_port, "status": link.status,
             "session": None if s is None else {
                 "participant_id": s["meta"]["participant_id"], "session_id": s["meta"]["session_id"],
-                "ended": s["ended"], "state": s["state"], "meta": s["meta"]},
+                "ended": s["ended"], "state": s["state"], "meta": s["meta"],
+                "last_verify": s.get("last_verify"), "headset_deleted": bool(s.get("headset_deleted"))},
         }
 
     @app.get("/api/state")
@@ -136,6 +143,7 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             except ValueError as e:
                 raise HTTPException(422, str(e)) from None
             link.begin_session(meta, store.live_dir(body.participant_id, sid))
+            link.session["raw_dir"] = raw
             store.log("start_session", participant_id=body.participant_id, session_id=sid,
                       operator_id=body.operator_id, device_id=device_id, notes=raw.name)
             pid = body.participant_id
@@ -159,13 +167,81 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
             link.confirm_session()
             return {"ok": True, "meta": meta, "raw_folder": raw.name}
 
+    def _ended_session() -> dict:
+        s = link.session
+        if not s:
+            raise HTTPException(409, "There is no session to copy. Start and end a session first.")
+        if not s["ended"]:
+            raise HTTPException(409, "End the session before copying it off the headset.")
+        if not s.get("uid"):
+            raise HTTPException(409, "The headset never reported this session's id, so it cannot be found on "
+                                "the headset. Copy it by hand and run the verifier.")
+        return s
+
+    def _pull_and_verify(s: dict) -> dict:
+        m = s["meta"]
+        pid, sid, uid = m["participant_id"], m["session_id"], s["uid"]
+        raw: Path = s["raw_dir"]
+        copied = raw.is_dir() and any(raw.iterdir())
+        if not copied:
+            incoming = store.root / ".incoming" / f"{uid}-{datetime.now().strftime('%H%M%S%f')}"
+            try:
+                pulled = adb.pull_session(uid, incoming)
+                meta_p = pulled / "meta.json"
+                if meta_p.exists():
+                    got = json.loads(meta_p.read_text(encoding="utf-8"))
+                    if (got.get("participant_id"), got.get("session_id")) != (pid, sid):
+                        raise adbmod.AdbError(
+                            f"The headset folder belongs to {got.get('participant_id')} "
+                            f"{got.get('session_id')}, not {pid} {sid}. Nothing was filed.")
+                raw.mkdir(parents=True, exist_ok=True)
+                for item in pulled.iterdir():
+                    shutil.move(str(item), str(raw / item.name))
+            finally:
+                shutil.rmtree(incoming, ignore_errors=True)
+        result = verify_session(raw, s["live_dir"] / "hashchain.jsonl")
+        jp, hp = write_report(result, store.root / "QualityReports", pid, sid)
+        s["last_verify"] = result.status
+        store.set_status(pid, sid, result.status)
+        store.log("pull_verify", participant_id=pid, session_id=sid, operator_id=m["operator_id"],
+                  device_id=m["device_id"], notes=f"{result.status}; {'re-verified' if copied else 'copied'}")
+        if result.status == "verified":
+            store.mark_read_only(raw)
+        return {"ok": True, "status": result.status, "copied": not copied, "report": result.to_dict(),
+                "report_html": hp.name, "raw_folder": raw.name}
+
     @app.post("/api/session/pull_verify")
     async def pull_verify():
-        raise HTTPException(501, "not implemented until adb task")
+        s = _ended_session()
+        if adb_lock.locked():
+            raise HTTPException(409, "A copy is already running.")
+        async with adb_lock:
+            try:
+                return await asyncio.to_thread(_pull_and_verify, s)
+            except adbmod.AdbMissing as e:
+                raise HTTPException(503, str(e)) from None
+            except (adbmod.AdbError, ValueError) as e:
+                raise HTTPException(409, str(e)) from None
 
     @app.post("/api/session/delete_headset_copy")
     async def delete_headset_copy():
-        raise HTTPException(501, "not implemented until adb task")
+        s = _ended_session()
+        if s.get("last_verify") != "verified":
+            raise HTTPException(409, "The headset copy is kept until Pull & verify reports verified.")
+        if s.get("headset_deleted"):
+            return {"ok": True, "message": "The headset copy was already deleted."}
+        async with adb_lock:
+            try:
+                await asyncio.to_thread(adb.remove_session, s["uid"])
+            except adbmod.AdbMissing as e:
+                raise HTTPException(503, str(e)) from None
+            except (adbmod.AdbError, ValueError) as e:
+                raise HTTPException(409, str(e)) from None
+        s["headset_deleted"] = True
+        m = s["meta"]
+        store.log("delete_headset_copy", participant_id=m["participant_id"], session_id=m["session_id"],
+                  operator_id=m["operator_id"], device_id=m["device_id"])
+        return {"ok": True, "message": "Headset copy deleted. The verified copy is on this laptop."}
 
     @app.post("/api/session/{action}")
     async def command(action: str, body: ActionBody | None = None):

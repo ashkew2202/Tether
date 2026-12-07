@@ -224,6 +224,7 @@ class DeviceLink:
             writer.close()
             if conn is not None and self._conn is conn:
                 self._conn = None
+                self.status = None  # last phase/fps is no longer current once the headset is gone
                 for fut in self._acks.values():
                     if not fut.done():
                         fut.set_exception(DeviceNotConnected("The headset connection dropped."))
