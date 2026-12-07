@@ -124,7 +124,7 @@ class DeviceLink:
     def begin_session(self, meta: dict, live_dir: Path) -> None:
         self._close_files()
         live_dir.mkdir(parents=True, exist_ok=True)
-        self.session = {"meta": meta, "live_dir": live_dir, "ended": False, "state": "pending"}
+        self.session = {"meta": meta, "live_dir": live_dir, "ended": False, "state": "pending", "uid": None, "forced": False}
 
     def clear_session(self) -> None:
         self._close_files()
@@ -142,7 +142,8 @@ class DeviceLink:
         name = LIVE_FILES.get(msg["type"])
         if not name or not self.session:
             return
-        if self.session["ended"] and msg["type"] != "chain":
+        s = self.session
+        if s["ended"] and msg["type"] != "chain" and not (s["forced"] and not s.get("mismatch")):
             return  # the headset may still flush chain entries after closing
         try:
             f = self._files.get(name)
@@ -250,9 +251,16 @@ class DeviceLink:
             return
         if t == "status":
             self.status = msg
+            uid = msg.get("session_uid")
+            if s and uid:
+                if s["uid"] is None:
+                    s["uid"] = uid
+                elif s["uid"] != uid:
+                    s["mismatch"] = True  # a different session on the headset; stop storing for this one
             if s and s["state"] == "unconfirmed" and msg.get("session_uid") and not s["ended"]:
                 self.confirm_session()
-        elif t == "session_closed" and s and not s["ended"]:
+        elif t == "session_closed" and s and (not s["ended"] or (s["forced"] and not s.get("closed"))):
+            s["closed"] = True
             s["ended"] = True
             m = s["meta"]
             try:

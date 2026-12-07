@@ -308,3 +308,61 @@ def test_ws_queue_sheds_samples_first():
     assert [m["type"] for m in q._queue] == ["event", "status", "connection"]
     _ws_queue_put(q, {"type": "sample"})
     assert [m["type"] for m in q._queue] == ["event", "status", "connection"]
+
+
+async def test_force_end_dead_headset(live, tmp_path):
+    h = mock(live, tmp_path)
+    await until(lambda: live.link.connected)
+    assert (await live.http.post("/api/session/start", json=START)).status_code == 200
+    await h._disconnect()  # battery died: no session_closed ever arrives
+    await until(lambda: not live.link.connected)
+    r = await live.http.post("/api/session/end")
+    assert r.status_code == 409 and "force" in r.json()["detail"]
+    assert not live.link.session["ended"]
+    r = await live.http.post("/api/session/end", json={"force": True})
+    assert r.status_code == 200
+    assert "ended_no_headset" in (live.root / "Participants_Index.csv").read_text()
+    assert "force_end" in (live.root / "Collection_Log.csv").read_text()
+    live.tasks[0].cancel()
+    mock(live, tmp_path)
+    await until(lambda: live.link.connected)
+    r = await live.http.post("/api/session/start", json={**START, "participant_id": "P002"})
+    assert r.status_code == 200, r.text
+
+
+async def test_force_end_without_session_409(live):
+    r, w = await hello_raw(live)
+    await until(lambda: live.link.connected)
+    assert (await live.http.post("/api/session/end", json={"force": True})).status_code == 409
+    w.close()
+
+
+def _status(uid):
+    return protocol.encode({"type": "status", "phase": "task", "condition_id": "high", "task_id": "none",
+                            "input_mode": "controllers", "hands_tracked": {"left": 1, "right": 1},
+                            "progress": 0.1, "fps": 90, "tracking_lost_pct": 0, "session_uid": uid})
+
+
+async def test_reconnect_after_force_end_stores_but_not_active(live):
+    r, w = await hello_raw(live)
+    await until(lambda: live.link.connected)
+    live.link.begin_session({"participant_id": "P001", "session_id": "S01", "operator_id": "OP01",
+                             "device_id": "RAW1"}, live.root / "Live" / "P001" / "S01")
+    live.link.confirm_session()
+    w.write(_status("uidA"))
+    await w.drain()
+    await until(lambda: live.link.session["uid"] == "uidA")
+    w.close()
+    await until(lambda: not live.link.connected)
+    assert (await live.http.post("/api/session/end", json={"force": True})).status_code == 200
+    r2, w2 = await hello_raw(live)
+    await until(lambda: live.link.connected)
+    w2.write(_status("uidA"))
+    w2.write(protocol.encode({"type": "sample", "t": 1.0, "head": {}, "left": {}, "right": {}, "gaze": {}, "hands": {}}))
+    await w2.drain()
+    d = live.root / "Live" / "P001" / "S01"
+    await until(lambda: (d / "live_samples.jsonl").exists())
+    assert live.link.session["ended"] is True
+    s = (await state(live))["session"]
+    assert s["ended"] is True
+    w2.close()

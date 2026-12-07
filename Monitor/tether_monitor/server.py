@@ -35,8 +35,9 @@ class StartBody(BaseModel):
     collab_order: list[str] | None = None
 
 
-class MarkBody(BaseModel):
+class ActionBody(BaseModel):
     reason: str = ""
+    force: bool = False
 
 
 def _ws_queue_put(q: asyncio.Queue, msg: dict) -> None:
@@ -167,18 +168,35 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
         raise HTTPException(501, "not implemented until adb task")
 
     @app.post("/api/session/{action}")
-    async def command(action: str, body: MarkBody | None = None):
+    async def command(action: str, body: ActionBody | None = None):
         if action not in COMMANDS:
             raise HTTPException(404, "Unknown session action.")
         cmd = {"type": COMMANDS[action]}
         if action == "mark_bad":
             cmd["reason"] = (body.reason if body else "")
+        force = action == "end" and bool(body and body.force)
+        cur = link.session
         try:
             ack = await link.send(cmd)
         except DeviceNotConnected as e:
-            raise HTTPException(409, str(e)) from None
+            if not force:
+                hint = " If the headset died, end the session with force." if action == "end" else ""
+                raise HTTPException(409, f"{e}{hint}") from None
+            ack = None
         except asyncio.TimeoutError:
-            raise HTTPException(504, "The headset did not answer in time.") from None
+            if not force:
+                raise HTTPException(504, "The headset did not answer in time.") from None
+            ack = None
+        if force:
+            if not cur or cur["ended"]:
+                raise HTTPException(409, "There is no active session to end.")
+            cur["ended"], cur["forced"] = True, True
+            m = cur["meta"]
+            store.set_status(m["participant_id"], m["session_id"], "ended" if ack and ack["ok"] else "ended_no_headset")
+            store.log("force_end", participant_id=m["participant_id"], session_id=m["session_id"],
+                      operator_id=m["operator_id"], device_id=m["device_id"])
+            return {"ok": True, "message": "Session ended on the monitor."
+                    + ("" if ack and ack["ok"] else " The headset did not confirm; check it.")}
         s = link.session
         if s and action == "end" and ack["ok"] and s["state"] == "unconfirmed":
             s["ended"] = True  # operator ended a start we never confirmed
