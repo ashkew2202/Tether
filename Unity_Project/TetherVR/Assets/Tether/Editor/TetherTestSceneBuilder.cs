@@ -170,8 +170,11 @@ namespace Tether.EditorTools
             data.AddComponent<Tether.Data.TrackingSampler>();
             data.AddComponent<Tether.Data.HandSampler>();
             data.AddComponent<Tether.Data.HeadGazeTracker>();
+            var link = data.AddComponent<Tether.Net.MonitorLink>();
+            link.recorder = rec;
             var demo = data.AddComponent<TetherRecordingDemo>();
             demo.recorder = rec;
+            demo.link = link;
             test.recording = demo;
 
             EditorSceneManager.SaveScene(scene, ScenePath);
