@@ -98,7 +98,9 @@ namespace Tether.EditorTools
             foreach (var z in new[] { 0.34f, 0.76f })
                 Box("Leg", new Vector3(x, 0.37f, z), new Vector3(0.04f, 0.74f, 0.04f), black, table);
 
-            // grabbable cubes
+            // grabbable cubes (XR test scene only; the session scene has the activities)
+            if (!session)
+            {
             var cubes = new GameObject("Grab Cubes").transform;
             float[] xs = { -0.3f, -0.1f, 0.1f, 0.3f };
             foreach (var x in xs)
@@ -110,6 +112,7 @@ namespace Tether.EditorTools
                 rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
                 var gi = c.AddComponent<XRGrabInteractable>();
                 gi.throwOnDetach = true;
+            }
             }
 
             Text text = null;
@@ -213,6 +216,12 @@ namespace Tether.EditorTools
                 wait.transform.SetParent(panels, false);
                 wait.link = link;
 
+                var glow = Mat("Glow", new Color(1f, 0.82f, 0.35f), 0.5f);
+                glow.EnableKeyword("_EMISSION");
+                glow.SetColor("_EmissionColor", new Color(1f, 0.82f, 0.35f) * 1.6f);
+                glow.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                EditorUtility.SetDirty(glow);
+
                 var flow = data.AddComponent<Tether.Flow.SessionFlow>();
                 flow.recorder = rec;
                 flow.link = link;
@@ -220,6 +229,13 @@ namespace Tether.EditorTools
                 flow.instructions = instr;
                 flow.questionnaire = quest;
                 flow.waitingRoom = wait;
+
+                var director = data.AddComponent<Tether.Activities.ActivityDirector>();
+                director.flow = flow;
+                director.recorder = rec;
+                director.baseMaterial = white;
+                director.glowMaterial = glow;
+                director.table = GameObject.Find("Table");
             }
 
             string path = session ? SessionScenePath : ScenePath;

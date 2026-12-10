@@ -211,6 +211,11 @@ namespace Tether.Tests
             m.Tick(1.5f);
             Assert.AreNotEqual("manipulation", m.Current.TaskId);
             StringAssert.Contains("\"reason\":\"time_cap\"", r.Events.Last(e => e.evt == "task_end").det);
+            m.TaskEndExtra = st => st.TaskId == "navigation" ? "\"distance_m\":3.5" : null;
+            m.SkipTask();
+            Assert.AreEqual("navigation", m.Current.TaskId);
+            m.SkipTask();
+            StringAssert.EndsWith(",\"distance_m\":3.5}", r.Events.Last(e => e.evt == "task_end").det);
         }
 
         [Test] public void Break_RefusesContinueBeforeMinimum_AndAbortGoesToEnd()

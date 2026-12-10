@@ -33,6 +33,11 @@ namespace Tether.Flow
         public Func<FlowStep, bool> BeginActivity;
         public Action<FlowStep> EndActivity;
         public event Action<string> ConditionApplied;
+        /// <summary>Extra members for task_end details from the running activity.</summary>
+        public Func<FlowStep, string> TaskEndExtra;
+
+        public TaskConfigData Config => _cfg;
+        public bool FlowTest => _flowTest;
 
         public SessionFlowMachine Machine { get; private set; }
         public bool Paused => Machine != null && Machine.Paused;
@@ -42,7 +47,7 @@ namespace Tether.Flow
         bool _flowTest, _quitAtEnd;
         float _testTaskS = 2f, _autoAt = -1;
         string _sessionsDir;
-        bool _closing;
+        bool _closing, _activityHandled;
 
         void Awake()
         {
@@ -135,6 +140,7 @@ namespace Tether.Flow
             recorder.Begin(meta, string.IsNullOrEmpty(_sessionsDir) ? null : _sessionsDir);
 
             Machine = machine;
+            machine.TaskEndExtra = s => TaskEndExtra?.Invoke(s);
             _closing = false;
             Machine.StepEntered += OnStepEntered;
             Machine.StepExited += OnStepExited;
@@ -178,9 +184,11 @@ namespace Tether.Flow
                 case StepKind.Practice:
                 case StepKind.Task:
                     bool handled = BeginActivity != null && BeginActivity(s);
+                    _activityHandled = handled;
                     instructions.Show(title, Strings.Get(s.TextKey), handled ? null : Strings.Get("btn_done_test"), Next,
                         speak: s.Kind == StepKind.Practice);
-                    if (_flowTest) _autoAt = Time.unscaledTime + _testTaskS;
+                    // a real activity plays itself in the flow test; only stand-ins are completed by the timer
+                    _autoAt = _flowTest && !handled ? Time.unscaledTime + _testTaskS : -1;
                     break;
                 case StepKind.Questionnaire:
                     instructions.Hide();

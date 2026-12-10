@@ -67,6 +67,8 @@ namespace Tether.Flow
         public event Action<FlowStep> StepExited;
         public event Action<string> ConditionApplied;   // high | low
         public event Action Completed;                  // End step done: close the recording
+        /// <summary>Extra JSON members for task_end details (the running activity's results), e.g. "\"placed\":12".</summary>
+        public Func<FlowStep, string> TaskEndExtra;
 
         readonly List<FlowStep> _steps = new();
         readonly IFlowLog _log;
@@ -245,8 +247,10 @@ namespace Tether.Flow
                     _log.Log("practice_end", "", "system", "none", "{\"reason\":\"" + reason + "\"}");
                     break;
                 case StepKind.Task:
+                    string extra = TaskEndExtra?.Invoke(s);
                     _log.Log("task_end", s.TaskId, "system", s.Permission,
-                        "{\"reason\":\"" + reason + "\",\"duration_s\":" + StepTime.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "}");
+                        "{\"reason\":\"" + reason + "\",\"duration_s\":" + StepTime.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                        + (string.IsNullOrEmpty(extra) ? "" : "," + extra) + "}");
                     break;
             }
             _log.Log("phase_end", s.Phase, "system", "none", "{}");
