@@ -35,6 +35,8 @@ namespace Tether.Flow
         public event Action<string> ConditionApplied;
         /// <summary>Extra members for task_end details from the running activity.</summary>
         public Func<FlowStep, string> TaskEndExtra;
+        /// <summary>details_json for immersion_applied (set by ImmersionManager).</summary>
+        public Func<string, string> ImmersionDetails;
 
         public TaskConfigData Config => _cfg;
         public bool FlowTest => _flowTest;
@@ -141,6 +143,7 @@ namespace Tether.Flow
 
             Machine = machine;
             machine.TaskEndExtra = s => TaskEndExtra?.Invoke(s);
+            machine.ImmersionDetails = c => ImmersionDetails?.Invoke(c);
             _closing = false;
             Machine.StepEntered += OnStepEntered;
             Machine.StepExited += OnStepExited;
@@ -250,6 +253,7 @@ namespace Tether.Flow
             _closing = true;
             recorder.End();
             SetContext("waiting", "none", "none", SessionContext.InputMode);
+            ConditionApplied?.Invoke("none"); // back to the neutral room between sessions
             Machine = null;
             ShowWaiting();
             if (_quitAtEnd) Application.Quit();

@@ -49,8 +49,8 @@ namespace Tether.EditorTools
             return g;
         }
 
-        public static void BuildScene() => Build(false);
-        public static void BuildSessionScene() => Build(true);
+        [MenuItem("Tether/Build XR Test Scene")] public static void BuildScene() => Build(false);
+        [MenuItem("Tether/Build Scene")] public static void BuildSessionScene() => Build(true);
 
         static void Build(bool session)
         {
@@ -236,6 +236,14 @@ namespace Tether.EditorTools
                 director.baseMaterial = white;
                 director.glowMaterial = glow;
                 director.table = GameObject.Find("Table");
+
+                // immersion layers (sky island / grey room); the shared Floor keeps only its collider
+                floor.GetComponent<Renderer>().enabled = false;
+                RenderSettings.sun = light;
+                var im = SkyIslandBuilder.Build(light, Mat);
+                im.flow = flow;
+                im.recorder = rec;
+                im.Apply("none");
             }
 
             string path = session ? SessionScenePath : ScenePath;

@@ -69,6 +69,8 @@ namespace Tether.Flow
         public event Action Completed;                  // End step done: close the recording
         /// <summary>Extra JSON members for task_end details (the running activity's results), e.g. "\"placed\":12".</summary>
         public Func<FlowStep, string> TaskEndExtra;
+        /// <summary>details_json for immersion_applied (which layers are on), asked after ConditionApplied ran.</summary>
+        public Func<string, string> ImmersionDetails;
 
         readonly List<FlowStep> _steps = new();
         readonly IFlowLog _log;
@@ -216,8 +218,8 @@ namespace Tether.Flow
             switch (s.Kind)
             {
                 case StepKind.ConditionIntro:
-                    _log.Log("immersion_applied", s.ConditionId, "system", "none", "{}");
-                    ConditionApplied?.Invoke(s.ConditionId);
+                    ConditionApplied?.Invoke(s.ConditionId); // switch the world first, then record what is on
+                    _log.Log("immersion_applied", s.ConditionId, "system", "none", ImmersionDetails?.Invoke(s.ConditionId) ?? "{}");
                     break;
                 case StepKind.Practice:
                     _log.Log("practice_start", "", "system", "none", "{}");
