@@ -13,6 +13,7 @@ namespace Tether.XRTest
     public class TetherXRTest : MonoBehaviour
     {
         public Text panel;
+        public TetherRecordingDemo recording;
         public Material white;
         public Material black;
 
@@ -89,6 +90,7 @@ namespace Tether.XRTest
             sb.AppendLine($"Controllers  L {(cl ? "●" : "○")}   R {(cr ? "●" : "○")}");
             sb.AppendLine($"Hands        L {(hl ? "●" : "○")}   R {(hr ? "●" : "○")}");
             sb.AppendLine($"Grabs        controller {_controllerGrabs}   hand {_handGrabs}");
+            if (recording) sb.AppendLine($"Data         {recording.Status}");
             sb.AppendLine();
             sb.AppendLine(Step(1, _sawControllers, "Hold the controllers. Both dots should fill."));
             sb.AppendLine(Step(2, _controllerGrabs > 0, "Grab a cube with the grip button. It turns black."));

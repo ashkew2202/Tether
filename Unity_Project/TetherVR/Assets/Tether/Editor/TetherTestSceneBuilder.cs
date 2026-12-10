@@ -164,6 +164,16 @@ namespace Tether.EditorTools
             test.white = white;
             test.black = black;
 
+            // data core: recorder + samplers, dry-run recording from launch
+            var data = new GameObject("Tether Data");
+            var rec = data.AddComponent<Tether.Data.SessionRecorder>();
+            data.AddComponent<Tether.Data.TrackingSampler>();
+            data.AddComponent<Tether.Data.HandSampler>();
+            data.AddComponent<Tether.Data.HeadGazeTracker>();
+            var demo = data.AddComponent<TetherRecordingDemo>();
+            demo.recorder = rec;
+            test.recording = demo;
+
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             AssetDatabase.SaveAssets();
