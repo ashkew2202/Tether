@@ -1,6 +1,7 @@
-// Builds the XR smoke-test scene and a Windows player that runs on the Quest over Link.
-//   -executeMethod Tether.EditorTools.TetherTestSceneBuilder.BuildScene
-//   -executeMethod Tether.EditorTools.TetherTestSceneBuilder.BuildWindows
+// Builds the XR smoke-test scene, the Session scene (flow + panels), and Windows players that run on
+// the Quest over Link.
+//   -executeMethod Tether.EditorTools.TetherTestSceneBuilder.BuildScene | BuildSessionScene
+//   -executeMethod Tether.EditorTools.TetherTestSceneBuilder.BuildWindows | BuildWindowsSession
 using System.IO;
 using Tether.XRTest;
 using UnityEditor;
@@ -16,6 +17,8 @@ namespace Tether.EditorTools
     public static class TetherTestSceneBuilder
     {
         const string ScenePath = "Assets/Tether/Scenes/XRTest.unity";
+        const string SessionScenePath = "Assets/Tether/Scenes/Session.unity";
+        const string TaskConfigPath = "Assets/Tether/Config/TaskConfig.asset";
         const string MatDir = "Assets/Tether/Materials";
         const string RigPath = "Assets/Samples/XR Interaction Toolkit/3.7.0/Hands Interaction Demo/Prefabs/XR Origin Hands (XR Rig).prefab";
 
@@ -46,7 +49,10 @@ namespace Tether.EditorTools
             return g;
         }
 
-        public static void BuildScene()
+        public static void BuildScene() => Build(false);
+        public static void BuildSessionScene() => Build(true);
+
+        static void Build(bool session)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath)!);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -106,6 +112,9 @@ namespace Tether.EditorTools
                 gi.throwOnDetach = true;
             }
 
+            Text text = null;
+            if (!session)
+            {
             // instruction panel (world-space UI, legacy font: no extra assets needed)
             var canvasGo = new GameObject("Instruction Panel", typeof(Canvas), typeof(CanvasScaler));
             var canvas = canvasGo.GetComponent<Canvas>();
@@ -124,7 +133,7 @@ namespace Tether.EditorTools
             var ol = border.GetComponent<Outline>();
             ol.effectColor = Color.white; ol.effectDistance = new Vector2(2, 2);
             Stretch((RectTransform)border.transform, 0);
-            var text = new GameObject("Text", typeof(Text)).GetComponent<Text>();
+            text = new GameObject("Text", typeof(Text)).GetComponent<Text>();
             text.transform.SetParent(canvasGo.transform, false);
             Stretch((RectTransform)text.transform, 48);
             text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -133,6 +142,7 @@ namespace Tether.EditorTools
             text.color = Color.white;
             text.alignment = TextAnchor.UpperLeft;
             text.text = "TETHER  ·  XR TEST\n\nStarting…";
+            }
 
             // XR rig: controllers + hands
             var rigPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RigPath);
@@ -159,12 +169,7 @@ namespace Tether.EditorTools
                 cam.backgroundColor = new Color(0.07f, 0.07f, 0.07f);
             }
 
-            var test = new GameObject("Tether XR Test").AddComponent<TetherXRTest>();
-            test.panel = text;
-            test.white = white;
-            test.black = black;
-
-            // data core: recorder + samplers, dry-run recording from launch
+            // data core: recorder + samplers + monitor link
             var data = new GameObject("Tether Data");
             var rec = data.AddComponent<Tether.Data.SessionRecorder>();
             data.AddComponent<Tether.Data.TrackingSampler>();
@@ -172,15 +177,59 @@ namespace Tether.EditorTools
             data.AddComponent<Tether.Data.HeadGazeTracker>();
             var link = data.AddComponent<Tether.Net.MonitorLink>();
             link.recorder = rec;
-            var demo = data.AddComponent<TetherRecordingDemo>();
-            demo.recorder = rec;
-            demo.link = link;
-            test.recording = demo;
 
-            EditorSceneManager.SaveScene(scene, ScenePath);
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+            if (!session)
+            {
+                var test = new GameObject("Tether XR Test").AddComponent<TetherXRTest>();
+                test.panel = text;
+                test.white = white;
+                test.black = black;
+                var demo = data.AddComponent<TetherRecordingDemo>();
+                demo.recorder = rec;
+                demo.link = link;
+                test.recording = demo;
+            }
+            else
+            {
+                // XR UI input: controller rays and finger pokes press world-space buttons (mouse too, for testing)
+                new GameObject("EventSystem", typeof(UnityEngine.EventSystems.EventSystem),
+                    typeof(UnityEngine.XR.Interaction.Toolkit.UI.XRUIInputModule));
+
+                Directory.CreateDirectory(Path.GetDirectoryName(TaskConfigPath)!);
+                var cfg = AssetDatabase.LoadAssetAtPath<Tether.Flow.TaskConfig>(TaskConfigPath);
+                if (cfg == null)
+                {
+                    cfg = ScriptableObject.CreateInstance<Tether.Flow.TaskConfig>();
+                    AssetDatabase.CreateAsset(cfg, TaskConfigPath);
+                }
+
+                var panels = new GameObject("Participant Panels").transform;
+                panels.position = new Vector3(0, 1.45f, 1.35f);
+                var instr = new GameObject("Instruction Panel").AddComponent<Tether.UI.InstructionPanel>();
+                instr.transform.SetParent(panels, false);
+                var quest = new GameObject("Questionnaire Panel").AddComponent<Tether.UI.QuestionnairePanel>();
+                quest.transform.SetParent(panels, false);
+                var wait = new GameObject("Waiting Room Panel").AddComponent<Tether.UI.WaitingRoomPanel>();
+                wait.transform.SetParent(panels, false);
+                wait.link = link;
+
+                var flow = data.AddComponent<Tether.Flow.SessionFlow>();
+                flow.recorder = rec;
+                flow.link = link;
+                flow.taskConfig = cfg;
+                flow.instructions = instr;
+                flow.questionnaire = quest;
+                flow.waitingRoom = wait;
+            }
+
+            string path = session ? SessionScenePath : ScenePath;
+            EditorSceneManager.SaveScene(scene, path);
+            var list = new System.Collections.Generic.List<EditorBuildSettingsScene>();
+            foreach (var sp in new[] { SessionScenePath, ScenePath })
+                if (File.Exists(sp)) list.Add(new EditorBuildSettingsScene(sp, true));
+            EditorBuildSettings.scenes = list.ToArray();
             AssetDatabase.SaveAssets();
-            Debug.Log("[Tether] test scene saved: " + ScenePath);
+            Debug.Log("[Tether] scene saved: " + path);
         }
 
         static void Stretch(RectTransform r, float pad)
@@ -189,12 +238,15 @@ namespace Tether.EditorTools
             r.offsetMin = new Vector2(pad, pad); r.offsetMax = new Vector2(-pad, -pad);
         }
 
-        public static void BuildWindows()
+        public static void BuildWindows() => BuildWin(ScenePath, "Builds/Win/TetherVR.exe");
+        public static void BuildWindowsSession() => BuildWin(SessionScenePath, "Builds/WinSession/TetherVR.exe");
+
+        static void BuildWin(string scenePath, string exe)
         {
-            string outPath = Path.GetFullPath("Builds/Win/TetherVR.exe");
+            string outPath = Path.GetFullPath(exe);
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
-                scenes = new[] { ScenePath },
+                scenes = new[] { scenePath },
                 locationPathName = outPath,
                 target = BuildTarget.StandaloneWindows64,
                 targetGroup = BuildTargetGroup.Standalone,

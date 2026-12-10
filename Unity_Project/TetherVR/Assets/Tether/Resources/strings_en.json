@@ -1,0 +1,108 @@
+{
+ "items": [
+  {
+   "key": "welcome",
+   "text": "Welcome! In this session you'll do three short activities on a floating island. We record how your head and hands move and where you look — nothing else. You can stop at any time: just say so to the researcher. Press the trigger on 'I'm ready' to begin."
+  },
+  {
+   "key": "recap",
+   "text": "Welcome back! Same as last time: three short activities on the floating island. We record how your head and hands move and where you look — nothing else. You can stop at any time: just say so to the researcher. Press the trigger on 'I'm ready' to begin."
+  },
+  {
+   "key": "condition_start",
+   "text": "Take a moment to look around the island. Press 'Continue' when you're ready."
+  },
+  {
+   "key": "switch_to_hands",
+   "text": "Put both controllers down on the table and hold up your hands."
+  },
+  {
+   "key": "switch_to_controllers",
+   "text": "Pick up both controllers."
+  },
+  {
+   "key": "controls_controllers",
+   "text": "Grab: squeeze the side (grip) button. Point and select: aim and pull the trigger. Move: walk."
+  },
+  {
+   "key": "controls_hands",
+   "text": "Grab: pinch or close your hand around an object. Press buttons: touch them with your finger. Move: walk."
+  },
+  {
+   "key": "practice_controllers",
+   "text": "Grab: squeeze the side (grip) button. Point and select: aim and pull the trigger. Move: walk.\n\nPractice: put the ball in the basket, then walk to the glowing marker."
+  },
+  {
+   "key": "practice_hands",
+   "text": "Grab: pinch or close your hand around an object. Press buttons: touch them with your finger. Move: walk.\n\nPractice: put the ball in the basket, then walk to the glowing marker."
+  },
+  {
+   "key": "task_manipulation",
+   "text": "Pick up each object and place it in the basket of the same colour."
+  },
+  {
+   "key": "task_navigation",
+   "text": "Walk to each glowing marker. A new one appears when you reach it."
+  },
+  {
+   "key": "task_collab_human_only",
+   "text": "Build the tower on your own. Pip will watch."
+  },
+  {
+   "key": "task_collab_human_plus_agent",
+   "text": "Build the tower together with Pip. Press A (or touch the 'Ask Pip' button) to ask Pip to place the next piece."
+  },
+  {
+   "key": "task_collab_agent_continuation",
+   "text": "Lower your controllers and stay still. Pip will finish the tower."
+  },
+  {
+   "key": "questionnaire_intro",
+   "text": "A few questions about the island you just visited. Point at a number and pull the trigger, or touch it with your finger."
+  },
+  {
+   "key": "break",
+   "text": "Time for a short break. Rest for at least a minute; 'Continue' unlocks when the break is over."
+  },
+  {
+   "key": "end",
+   "text": "All done — thank you! Please stay still while the researcher helps you take off the headset."
+  },
+  {
+   "key": "waiting",
+   "text": "Please wait. The researcher will start the session."
+  },
+  {
+   "key": "btn_ready",
+   "text": "I'm ready"
+  },
+  {
+   "key": "btn_continue",
+   "text": "Continue"
+  },
+  {
+   "key": "btn_start",
+   "text": "Start"
+  },
+  {
+   "key": "btn_replay",
+   "text": "Hear again"
+  },
+  {
+   "key": "btn_done_test",
+   "text": "Done (test)"
+  },
+  {
+   "key": "task_running",
+   "text": "Activity in progress"
+  },
+  {
+   "key": "paused",
+   "text": "Paused by the researcher"
+  },
+  {
+   "key": "break_wait",
+   "text": "Continue unlocks in {0} s"
+  }
+ ]
+}
