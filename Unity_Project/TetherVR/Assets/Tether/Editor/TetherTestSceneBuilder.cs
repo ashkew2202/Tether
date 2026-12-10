@@ -138,6 +138,21 @@ namespace Tether.EditorTools
             var rigPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RigPath);
             var rig = (GameObject)PrefabUtility.InstantiatePrefab(rigPrefab);
             rig.transform.position = Vector3.zero;
+            // smooth (continuous) turning on the thumbstick instead of 45° snaps
+            foreach (var mb in rig.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb == null) continue;
+                var so = new SerializedObject(mb);
+                bool changed = false;
+                var smooth = so.FindProperty("m_SmoothTurnEnabled");
+                if (smooth != null) { smooth.boolValue = true; changed = true; }
+                if (mb.GetType().Name == "ContinuousTurnProvider")
+                {
+                    var speed = so.FindProperty("m_TurnSpeed");
+                    if (speed != null) { speed.floatValue = 90f; changed = true; }
+                }
+                if (changed) { so.ApplyModifiedPropertiesWithoutUndo(); Debug.Log($"[Tether] smooth turn set on {mb.GetType().Name} ({mb.name})"); }
+            }
             foreach (var cam in rig.GetComponentsInChildren<Camera>(true))
             {
                 cam.clearFlags = CameraClearFlags.SolidColor;
