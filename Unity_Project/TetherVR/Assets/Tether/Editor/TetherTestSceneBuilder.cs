@@ -178,6 +178,7 @@ namespace Tether.EditorTools
             data.AddComponent<Tether.Data.TrackingSampler>();
             data.AddComponent<Tether.Data.HandSampler>();
             data.AddComponent<Tether.Data.HeadGazeTracker>();
+            data.AddComponent<Tether.Data.PerfLog>();
             var link = data.AddComponent<Tether.Net.MonitorLink>();
             link.recorder = rec;
 
@@ -265,8 +266,29 @@ namespace Tether.EditorTools
         public static void BuildWindows() => BuildWin(ScenePath, "Builds/Win/TetherVR.exe");
         public static void BuildWindowsSession() => BuildWin(SessionScenePath, "Builds/WinSession/TetherVR.exe");
 
+        /// <summary>Quest APK of the Session scene (run with -buildTarget Android). Release build, not development.</summary>
+        [MenuItem("Tether/Build Quest APK")]
+        public static void BuildAndroid()
+        {
+            string outPath = Path.GetFullPath("Builds/Android/TetherVR.apk");
+            Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+            EditorUserBuildSettings.buildAppBundle = false;
+            PlayerSettings.enableFrameTimingStats = true;
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { SessionScenePath },
+                locationPathName = outPath,
+                target = BuildTarget.Android,
+                targetGroup = BuildTargetGroup.Android,
+                options = BuildOptions.None,
+            });
+            Debug.Log($"[Tether] build {report.summary.result}: {outPath} ({report.summary.totalErrors} errors, {report.summary.totalSize / 1048576} MB)");
+            if (Application.isBatchMode) EditorApplication.Exit(report.summary.result == BuildResult.Succeeded ? 0 : 1);
+        }
+
         static void BuildWin(string scenePath, string exe)
         {
+            PlayerSettings.enableFrameTimingStats = true;
             string outPath = Path.GetFullPath(exe);
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {

@@ -20,7 +20,7 @@ def _client(tmp_path) -> TestClient:
 def _refs(text: str) -> set[str]:
     refs = set(re.findall(r"""(?<![\w-])(?:src|href)\s*=\s*["']([^"'#]+)["']""", text))
     refs |= set(re.findall(r"""(?:import|from)\s*["'](\.?/[^"']+)["']""", text))
-    return {r.lstrip("./").lstrip("/") for r in refs}
+    return {r.split("?")[0].lstrip("./").lstrip("/") for r in refs if not r.startswith("?")}   # drop ?v= cache tags
 
 
 def test_index_served_and_assets_resolve(tmp_path):
@@ -42,6 +42,13 @@ def test_index_served_and_assets_resolve(tmp_path):
         if path.endswith(".js"):
             todo |= _refs(a.text) - seen
     assert EXPECTED <= seen, f"index.html does not load {EXPECTED - seen}"
+    assert "session.html" in seen, "the dashboard never links to the session page"
+
+    page = client.get("/session.html")
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    for path in _refs(page.text):
+        assert client.get("/" + path).status_code == 200, f"session.html: /{path} is missing"
+    assert {"session.js", "session.css", "style.css"} <= _refs(page.text)
 
     for f in STATIC_DIR.iterdir():
         if f.suffix in (".html", ".js", ".css"):
@@ -53,7 +60,7 @@ def test_index_served_and_assets_resolve(tmp_path):
 def test_dashboard_wires_every_operator_endpoint():
     js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
     for path in ("/api/state", "/api/participants", "/api/session/start", "/api/session/pull_verify",
-                 "/api/session/delete_headset_copy", "/ws"):
+                 "/api/session/delete_headset_copy", "/api/sessions", "/ws"):
         assert path in js, f"app.js never calls {path}"
     for action in ("pause", "resume", "skip_task", "mark_bad", "end"):
         assert f'"{action}"' in js, f"app.js has no button for {action}"

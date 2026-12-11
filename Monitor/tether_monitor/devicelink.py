@@ -124,6 +124,10 @@ class DeviceLink:
     def begin_session(self, meta: dict, live_dir: Path) -> None:
         self._close_files()
         live_dir.mkdir(parents=True, exist_ok=True)
+        try:   # the session page reads the plan from here until the headset copy is pulled
+            (live_dir / "session_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            log.exception("could not write session_meta.json")
         self.session = {"meta": meta, "live_dir": live_dir, "ended": False, "state": "pending", "uid": None, "forced": False}
 
     def clear_session(self) -> None:

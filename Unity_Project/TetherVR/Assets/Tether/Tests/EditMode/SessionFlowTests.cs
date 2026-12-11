@@ -234,5 +234,37 @@ namespace Tether.Tests
             m.Tick(SessionFlowMachine.EndHoldS + 0.1f);
             Assert.IsTrue(m.Finished);
         }
+
+        [Test]
+        public void WrongInputDuringHandsTask_HoldsTimerAndResumes()
+        {
+            var r = new Rec();
+            var m = Make(r, inp: "HC");
+            m.Start();
+            while (!(m.Current.Kind == StepKind.Task && m.Current.InputMode == "hands"))
+            {
+                if (m.Current.Kind == StepKind.InputSwitch) m.NotifyTracking(false, true, 2f); else m.Advance();
+            }
+            m.Tick(1f);
+            Assert.AreEqual(1f, m.StepTime, 1e-4);
+
+            m.NotifyTracking(false, false, 0.5f, anyController: true);   // brief controller blip: no hold
+            Assert.False(m.InputHold);
+            m.NotifyTracking(false, false, 0.5f, anyController: true);   // > 0.75 s: hold
+            Assert.True(m.InputHold);
+            m.Tick(5f);
+            Assert.AreEqual(1f, m.StepTime, 1e-4, "task time must not run while held");
+
+            m.NotifyTracking(false, true, 0.6f, anyController: false);
+            Assert.True(m.InputHold, "hands must hold for 1 s before resuming");
+            m.NotifyTracking(false, true, 0.6f, anyController: false);
+            Assert.False(m.InputHold);
+            m.Tick(1f);
+            Assert.AreEqual(2f, m.StepTime, 1e-4);
+
+            var sw = r.Events.Where(e => e.evt == "input_mode_switch").Select(e => e.det).ToList();
+            Assert.That(sw.Any(d => d.Contains("\"unexpected\":true") && d.Contains("\"to\":\"controllers\"")));
+            Assert.That(sw.Any(d => d.Contains("\"resumed\":true")));
+        }
     }
 }

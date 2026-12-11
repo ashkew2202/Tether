@@ -19,6 +19,7 @@ from .config import Config, validate_ids
 from .devicelink import DeviceLink, DeviceNotConnected
 from .schema import SESSION_KINDS, TASK_IDS
 from .report import write_report
+from . import sessions as sessmod
 from .store import DataStore, SessionExistsError, counterbalance, participant_seq
 from .verify import verify_session
 
@@ -30,7 +31,7 @@ _COLLAB_IDS = sorted(t for t in TASK_IDS if t.startswith("collab_"))
 
 class StartBody(BaseModel):
     participant_id: str
-    operator_id: str
+    operator_id: str = "OP00"   # no operator entry in the dashboard; kept in meta as a fixed value
     session_kind: str = "enrolment"
     short_instructions: bool = False
     agent_continuation_enabled: bool = True
@@ -145,6 +146,22 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
         for r in rows:
             r["next_session_number"] = store.next_session_number(r["participant_id"])
         return rows
+
+    @app.get("/api/sessions")
+    async def list_sessions():
+        """Every stored session (read-only), newest first."""
+        return await asyncio.to_thread(sessmod.list_sessions, store)
+
+    @app.get("/api/sessions/{pid}/{sid}")
+    async def session_detail(pid: str, sid: str):
+        """Everything about one stored session for the researcher's session page (read-only)."""
+        try:
+            sessmod.check_ids(pid, sid)
+            return await asyncio.to_thread(sessmod.load_session, store, pid, sid)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        except sessmod.NotFound as e:
+            raise HTTPException(404, str(e)) from None
 
     @app.post("/api/session/start")
     async def start_session(body: StartBody):
@@ -355,6 +372,13 @@ def create_app(config: Config, *, beacon_addr: tuple[str, int] | None = None) ->
         finally:
             watcher.cancel()
             link.listeners.discard(fn)
+
+    @app.middleware("http")
+    async def _no_cache(request, call_next):   # dashboard files change between versions: always fetch fresh
+        resp = await call_next(request)
+        if not request.url.path.startswith("/api"):
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app

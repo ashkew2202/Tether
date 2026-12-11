@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Session · Tether Monitor</title>
+<script>
+  (function () { try { var t = localStorage.getItem("tether.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {} })();
+</script>
+<link rel="stylesheet" href="/style.css?v=3">
+<link rel="stylesheet" href="/session.css?v=2">
+<script type="module" src="/session.js?v=3"></script>
+</head>
+<body class="session-page">
+<a class="skip" href="#main">Skip to the session details</a>
+<header class="topbar">
+  <div class="brand">
+    <a class="back" href="/" aria-label="Back to the live monitor"><span aria-hidden="true">←</span> Live monitor</a>
+    <div>
+      <h1 id="s-title">Session</h1>
+      <p class="sub" id="s-sub">Loading…</p>
+    </div>
+  </div>
+  <div class="pills">
+    <label class="sr" for="s-switch">Open another session</label>
+    <select id="s-switch" class="switcher" aria-label="Open another session"></select>
+    <span id="s-status" class="pill idle">-</span>
+    <button class="icon-btn" id="btn-theme" type="button" title="Switch light / dark (T)" aria-label="Switch light or dark theme">
+      <span class="theme-glyph" aria-hidden="true"></span></button>
+  </div>
+</header>
+
+<main id="main" class="sp" tabindex="-1">
+  <p id="s-error" class="banner err" role="alert" hidden></p>
+
+  <section aria-labelledby="h-overview" class="sp-section">
+    <h2 id="h-overview" class="sp-h">At a glance</h2>
+    <div class="tiles" id="tiles"></div>
+    <p class="hint" id="s-source"></p>
+  </section>
+
+  <section aria-labelledby="h-timeline" class="sp-section card">
+    <div class="card-head">
+      <h2 id="h-timeline">Timeline</h2>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw env-high"></i>High immersion (island)</span>
+        <span><i class="sw env-low"></i>Low immersion (room)</span>
+        <span><i class="sw out-bad"></i>Not completed</span>
+      </div>
+    </div>
+    <p class="hint">Each bar is one activity, sized by how long it took. Select one to see everything that happened in it.</p>
+    <div id="timeline" class="timeline" role="list"></div>
+  </section>
+
+  <div class="sp-cols">
+    <section aria-labelledby="h-blocks" class="sp-section">
+      <h2 id="h-blocks" class="sp-h">What the participant did, in which environment</h2>
+      <div id="blocks"></div>
+    </section>
+
+    <aside class="sp-side">
+      <section aria-labelledby="h-detail" class="card" id="detail-card">
+        <div class="card-head"><h2 id="h-detail">Selected activity</h2></div>
+        <div id="detail" aria-live="polite"><p class="hint">Select an activity in the timeline or the tables.</p></div>
+      </section>
+      <section aria-labelledby="h-plan" class="card">
+        <div class="card-head"><h2 id="h-plan">Plan, device and build</h2></div>
+        <dl id="meta" class="kv"></dl>
+      </section>
+      <section aria-labelledby="h-files" class="card">
+        <div class="card-head"><h2 id="h-files">Recorded files</h2></div>
+        <div id="files"></div>
+      </section>
+    </aside>
+  </div>
+
+  <section aria-labelledby="h-q" class="sp-section card">
+    <div class="card-head"><h2 id="h-q">Questionnaire answers</h2></div>
+    <div id="quest"></div>
+  </section>
+
+  <section aria-labelledby="h-events" class="sp-section card">
+    <div class="card-head">
+      <h2 id="h-events">Every event <span class="count" id="ev-shown">0</span></h2>
+      <div class="ev-tools">
+        <label class="sr" for="f-q">Search events</label>
+        <input id="f-q" type="search" placeholder="Search object, event, details…  (/)" autocomplete="off">
+      </div>
+    </div>
+    <div class="filters" role="group" aria-label="Filter events">
+      <label class="fsel"><span>Environment</span><select id="f-env"><option value="">All</option></select></label>
+      <label class="fsel"><span>Input</span><select id="f-input"><option value="">All</option></select></label>
+      <label class="fsel"><span>Activity</span><select id="f-task"><option value="">All</option></select></label>
+      <label class="fsel"><span>Phase</span><select id="f-phase"><option value="">All</option></select></label>
+      <label class="fsel"><span>Event</span><select id="f-event"><option value="">All</option></select></label>
+      <label class="fsel"><span>Who</span><select id="f-src"><option value="">All</option></select></label>
+      <label class="toggle"><input type="checkbox" id="f-sync"><span class="switch" aria-hidden="true"></span><span>Show clock sync</span></label>
+      <button type="button" class="btn ghost" id="f-clear">Clear filters</button>
+    </div>
+    <p class="sr" id="ev-live" aria-live="polite"></p>
+    <div class="table-wrap" tabindex="0" aria-label="Event table, scrolls">
+      <table class="ev-table">
+        <caption class="sr">Every recorded event in time order</caption>
+        <thead><tr>
+          <th scope="col">Time</th><th scope="col">Event</th><th scope="col">Object</th>
+          <th scope="col">Environment · input · activity · phase</th><th scope="col">Who</th><th scope="col">Details</th>
+        </tr></thead>
+        <tbody id="ev-body"></tbody>
+      </table>
+    </div>
+    <button type="button" class="btn ghost wide" id="ev-more" hidden>Show more</button>
+  </section>
+
+  <section aria-labelledby="h-log" class="sp-section card">
+    <div class="card-head"><h2 id="h-log">Collection log</h2></div>
+    <div id="log"></div>
+  </section>
+</main>
+</body>
+</html>

@@ -15,8 +15,12 @@ const COLLAB_SHORT = { collab_human_only: "Human only", collab_human_plus_agent:
   collab_agent_continuation: "Agent continues alone" };
 const COLLAB_IDS = ["collab_agent_continuation", "collab_human_only", "collab_human_plus_agent"]; // sorted
 const INPUTS = { controllers: "Controllers", hands: "Hands" };
-const SOURCES = { human: "Participant", agent: "Agent", operator: "Operator", system: "System" };
+const SOURCES = { human: "Participant", agent: "Agent", operator: "Researcher", system: "System" };
 const MAX_EVENTS = 400;
+const ACTIVITY = { practice: "Practice", manipulation: "Sorting", navigation: "Markers",
+  collab_human_only: "Tower · on their own", collab_human_plus_agent: "Tower · with Pip on request",
+  collab_agent_continuation: "Tower · Pip continues alone" };
+const ENVS = { high: "High immersion (island)", low: "Low immersion (room)", none: "No environment" };
 
 // ------------------------------------------------------------------ state
 const S = {
@@ -31,6 +35,8 @@ const S = {
   events: [],
   filter: "all",
   query: "",
+  ctx: { env: "", input: "", task: "", sync: false },
+  sessions: [],
   open: new Set(),       // expanded event rows (by key)
   reportIssuesOnly: true,
 };
@@ -188,7 +194,33 @@ function eventText(e) {
 
 function eventMatches(e) {
   const src = SOURCES[e.action_source] ? e.action_source : "system";
+  if (!S.ctx.sync && e.event === "clock_sync") return false;
+  if (S.ctx.env && e.condition_id !== S.ctx.env) return false;
+  if (S.ctx.input && e.input_mode !== S.ctx.input) return false;
+  if (S.ctx.task && e.task_id !== S.ctx.task) return false;
   return (S.filter === "all" || src === S.filter) && (!S.query || eventText(e).includes(S.query));
+}
+
+function ctxTags(e) {
+  const wrap = document.createElement("span");
+  wrap.className = "ctx";
+  const add = (text, cls) => { if (!text) return; const t = document.createElement("span"); t.className = `ctag ${cls || ""}`; t.textContent = text; wrap.append(t); };
+  if (e.condition_id && e.condition_id !== "none") add(e.condition_id === "high" ? "High" : "Low", `env-${e.condition_id}`);
+  add(INPUTS[e.input_mode]);
+  if (e.task_id && e.task_id !== "none") add(ACTIVITY[e.task_id] || e.task_id);
+  else if (e.phase) add(PHASES[e.phase] || e.phase, "muted");
+  return wrap;
+}
+
+function syncTaskOptions() {
+  const sel = $("ev-task");
+  const have = new Set([...sel.options].map((o) => o.value));
+  for (const e of S.events) {
+    if (e.task_id && e.task_id !== "none" && !have.has(e.task_id)) {
+      have.add(e.task_id);
+      sel.append(new Option(ACTIVITY[e.task_id] || e.task_id, e.task_id));
+    }
+  }
 }
 
 function renderEventCounts(bump) {
@@ -234,16 +266,21 @@ function eventRow(e) {
     highlight(o, String(extra));
     body.append(o);
   }
+  body.append(ctxTags(e));
   const src = document.createElement("span");
   const s = SOURCES[e.action_source] ? e.action_source : "system";
   src.className = `src ${s}`;
   src.textContent = SOURCES[s];
   li.append(t, body, src);
-  li.title = "Click for details";
+  li.title = "Select for details";
+  li.tabIndex = 0;
+  li.setAttribute("aria-expanded", "false");
+  li.setAttribute("aria-label", `${t.textContent} ${b.textContent} ${extra || ""} by ${SOURCES[s]}${e.condition_id && e.condition_id !== "none" ? ", " + ENVS[e.condition_id] : ""}${e.input_mode ? ", " + (INPUTS[e.input_mode] || e.input_mode) : ""}`);
   const toggle = () => {
     const open = li.querySelector(".detail");
-    if (open) { open.remove(); S.open.delete(e._k); return; }
+    if (open) { open.remove(); S.open.delete(e._k); li.setAttribute("aria-expanded", "false"); return; }
     S.open.add(e._k);
+    li.setAttribute("aria-expanded", "true");
     const d = document.createElement("div");
     d.className = "detail";
     let details = e.details_json;
@@ -257,11 +294,13 @@ function eventRow(e) {
     li.append(d);
   };
   li.addEventListener("click", toggle);
+  li.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } });
   if (S.open.has(e._k)) toggle();
   return li;
 }
 
 function renderEvents() {
+  syncTaskOptions();
   const list = $("ev-list");
   list.replaceChildren(...S.events.filter(eventMatches).map(eventRow));
   $("ev-empty").hidden = list.children.length > 0;
@@ -279,9 +318,52 @@ $("ev-filters").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
   if (!chip) return;
   S.filter = chip.dataset.src;
-  for (const c of $("ev-filters").children) c.classList.toggle("on", c === chip);
+  for (const c of $("ev-filters").children) { c.classList.toggle("on", c === chip); c.setAttribute("aria-pressed", String(c === chip)); }
   renderEvents();
 });
+
+for (const [id, key] of [["ev-env", "env"], ["ev-input", "input"], ["ev-task", "task"]]) {
+  $(id).addEventListener("input", (e) => { S.ctx[key] = e.target.value; renderEvents(); });
+}
+$("ev-sync").addEventListener("input", (e) => { S.ctx.sync = e.target.checked; renderEvents(); });
+
+// ------------------------------------------------------------------ stored sessions
+function sessionHref(pid, sid) { return `/session.html?pid=${encodeURIComponent(pid)}&sid=${encodeURIComponent(sid)}`; }
+
+async function loadSessions() {
+  const r = await api("GET", "/api/sessions");
+  S.sessions = r.ok && Array.isArray(r.data) ? r.data : [];
+  renderSessions();
+}
+
+function renderSessions() {
+  const q = $("sess-filter").value.trim().toUpperCase();
+  const live = S.server?.session && !S.server.session.ended ? `${S.server.session.participant_id}/${S.server.session.session_id}` : null;
+  const rows = S.sessions.filter((r) => !q || `${r.participant_id} ${r.session_id} ${r.date || ""}`.toUpperCase().includes(q));
+  const list = $("sess-list");
+  list.replaceChildren(...rows.slice(0, 40).map((r) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = sessionHref(r.participant_id, r.session_id);
+    a.className = "sess";
+    const isLive = live === `${r.participant_id}/${r.session_id}`;
+    const order = [r.condition_order === "HL" ? "High → Low" : r.condition_order === "LH" ? "Low → High" : "",
+      r.input_order === "HC" ? "Hands first" : r.input_order === "CH" ? "Controllers first" : ""].filter(Boolean).join(" · ");
+    a.innerHTML = "";
+    const who = document.createElement("b"); who.textContent = `${r.participant_id} · ${r.session_id}`;
+    const sub = document.createElement("span"); sub.className = "sub"; sub.textContent = [r.date, order].filter(Boolean).join(" · ");
+    const st = document.createElement("span");
+    st.className = `st ${isLive ? "rec" : r.status === "verified" ? "ok" : ""}`;
+    st.textContent = isLive ? "recording" : r.status || "";
+    a.append(who, sub, st);
+    a.setAttribute("aria-label", `Open ${r.participant_id} session ${r.session_id}, ${sub.textContent}, ${st.textContent}`);
+    li.append(a);
+    return li;
+  }));
+  $("sess-empty").hidden = rows.length > 0;
+}
+$("sess-filter").addEventListener("input", renderSessions);
+$("sess-refresh").addEventListener("click", loadSessions);
 
 // ------------------------------------------------------------------ rendering
 function applyState(st) {
@@ -292,6 +374,8 @@ function applyState(st) {
   const s = rest.session;
   const key = s ? `${s.participant_id}/${s.session_id}` : null;
   if (key && key !== S.sessionKey && !s.ended) clearLive();
+  const endedKey = s ? `${key}/${s.ended}` : null;
+  if (endedKey !== S.sessionEndKey) { S.sessionEndKey = endedKey; loadSessions(); }  // a session started or ended
   S.sessionKey = key;
   renderAll();
 }
@@ -301,6 +385,7 @@ function renderAll() {
   renderStatus();
   renderSession();
   renderBanner();
+  if (S.sessions.length) renderSessions();
 }
 
 function setHandLights(left, right) {
@@ -327,7 +412,7 @@ function renderConnection() {
     }));
   }
   $("pair").classList.toggle("connected", connected);
-  $("pair-hint").textContent = connected ? "Headset paired." : "Enter this code on the headset to connect.";
+  $("pair-hint").textContent = connected ? "Headset paired: the headset shows the same code." : "Put on the headset and start Tether: it pairs automatically and shows this code.";
   const status = $("conn-status");
   status.replaceChildren();
   const dot = document.createElement("span");
@@ -363,6 +448,25 @@ function renderStatus() {
   $("p-phase").textContent = st ? PHASES[st.phase] || st.phase || "-" : "-";
   $("p-cond").textContent = st ? CONDITIONS[st.condition_id] || st.condition_id || "-" : "-";
   $("p-task").textContent = st ? TASKS[st.task_id] || st.task_id || "-" : "-";
+  const s = S.server?.session;
+  const now = $("now-line");
+  const known = st || (S.server?.connected ? S.server.status : null);   // last status the server saw
+  if (s && !s.ended && !known) {
+    now.textContent = `${s.participant_id} · ${s.session_id} is recording; waiting for live status from the headset.`;
+    now.className = "now";
+  } else if (known && s && !s.ended) {
+    const st = known;
+    const env = ENVS[st.condition_id] || "";
+    const what = st.task_id && st.task_id !== "none" ? (ACTIVITY[st.task_id] || st.task_id) : (PHASES[st.phase] || st.phase || "");
+    const inp = INPUTS[st.input_mode] ? `using ${INPUTS[st.input_mode].toLowerCase()}` : "";
+    const text = [`${s.participant_id} is on ${what}`, env && `in ${env}`, inp].filter(Boolean).join(", ") + (S.paused ? " (paused)" : "");
+    const stale = !S.status ? " · last known" : "";
+    if (now.textContent !== text + stale) now.textContent = text + stale;
+    now.className = `now env-${st.condition_id || "none"}`;
+  } else {
+    now.textContent = s && s.ended ? `${s.participant_id} · ${s.session_id} has ended.` : "No session running.";
+    now.className = "now";
+  }
   const p = st && typeof st.progress === "number" ? Math.max(0, Math.min(1, st.progress)) : null;
   $("p-pct").textContent = p === null ? "-" : `${Math.round(p * 100)}%`;
   $("p-bar").style.width = `${(p || 0) * 100}%`;
@@ -395,6 +499,7 @@ function renderSession() {
     pill.className = `pill ${unconfirmed ? "warn" : S.paused ? "paused" : "rec"}`;
     pill.textContent = `${unconfirmed ? "Starting" : S.paused ? "Paused" : "Recording"} ${s.participant_id} · ${s.session_id}`;
     $("ctl-who").textContent = `${s.participant_id} · ${s.session_id}`;
+    $("ctl-open").href = sessionHref(s.participant_id, s.session_id);
     const tag = $("ctl-state");
     tag.textContent = unconfirmed ? "headset has not confirmed" : S.paused ? "paused" : "recording";
     tag.className = `tag ${unconfirmed ? "warn" : S.paused ? "warn" : "rec"}`;
@@ -406,6 +511,7 @@ function renderSession() {
     pill.className = "pill idle";
     pill.textContent = `Ended ${s.participant_id} · ${s.session_id}`;
     $("after-who").textContent = `${s.participant_id} · ${s.session_id}`;
+    $("after-open").href = sessionHref(s.participant_id, s.session_id);
     renderSteps();
   } else {
     pill.className = "pill idle";
@@ -480,7 +586,7 @@ function permutations(a) {
 }
 
 const PID_RE = /^P[0-9]{3}$/;
-const OP_RE = /^OP[0-9]{2}$/;
+
 
 function selectedPid() {
   const v = $("f-participant").value;
@@ -585,16 +691,11 @@ function initSetup() {
     o.textContent = collabLabel(perm);
     return o;
   }));
-  $("f-operator").value = localStorage.getItem("tether.operator") || "";
   $("f-participant").addEventListener("change", onParticipantChange);
   $("f-new-pid").addEventListener("input", () => {
     const v = $("f-new-pid").value.trim().toUpperCase();
     $("f-new-pid").classList.toggle("invalid", v.length >= 4 && !PID_RE.test(v));
     resetOrder();
-  });
-  $("f-operator").addEventListener("input", () => {
-    const v = $("f-operator").value.trim().toUpperCase();
-    $("f-operator").classList.toggle("invalid", v.length >= 4 && !OP_RE.test(v));
   });
   $("order-edit").addEventListener("click", () => {
     const ed = $("order-editor");
@@ -610,12 +711,9 @@ function initSetup() {
 
 async function startSession() {
   const pid = selectedPid();
-  const op = $("f-operator").value.trim().toUpperCase();
   if (!PID_RE.test(pid)) return showMsg("setup-msg", "Participant ID must be the letter P and 3 digits, e.g. P001. Do not use names.", "err");
-  if (!OP_RE.test(op)) return showMsg("setup-msg", "Operator ID must be OP and 2 digits, e.g. OP01. Do not use names.", "err");
-  localStorage.setItem("tether.operator", op);
   const body = {
-    participant_id: pid, operator_id: op, session_kind: $("f-kind").value,
+    participant_id: pid, session_kind: $("f-kind").value,
     short_instructions: $("f-short").checked, agent_continuation_enabled: $("f-agent").checked,
   };
   const p = computedPlan();
@@ -950,6 +1048,7 @@ renderAll();
 renderEvents();
 refreshState().then(backfill);
 loadParticipants();
+loadSessions();
 connectWS();
 setInterval(refreshState, 4000);
 requestAnimationFrame(loop);

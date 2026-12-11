@@ -9,8 +9,8 @@
   // apply the saved theme before first paint (no flash)
   (function () { try { var t = localStorage.getItem("tether.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {} })();
 </script>
-<link rel="stylesheet" href="/style.css">
-<script type="module" src="/app.js"></script>
+<link rel="stylesheet" href="/style.css?v=3">
+<script type="module" src="/app.js?v=3"></script>
 </head>
 <body>
 <header class="topbar">
@@ -18,7 +18,7 @@
     <span class="mark" aria-hidden="true"><i></i><i></i></span>
     <div>
       <h1>Tether<span class="thin">/monitor</span></h1>
-      <p class="sub">Sky island study · operator console</p>
+      <p class="sub">Sky island study</p>
     </div>
   </div>
   <div class="pills">
@@ -41,7 +41,7 @@
       <button class="pair" id="pair" type="button" title="Click to copy the pairing code">
         <span class="label">Pairing code</span>
         <span id="pair-code" class="pair-code">----</span>
-        <span id="pair-hint" class="hint">Enter this code on the headset to connect.</span>
+        <span id="pair-hint" class="hint">Put on the headset and start Tether: it pairs automatically and shows this code.</span>
       </button>
       <dl class="facts">
         <div><dt>Status</dt><dd id="conn-status"><span class="dot off"></span>Waiting for headset</dd></div>
@@ -71,19 +71,13 @@
           <input id="f-new-pid" placeholder="P001" maxlength="4" autocomplete="off" spellcheck="false">
           <small class="hint">Letter P and 3 digits. Never use names.</small>
         </label>
-        <div class="row2">
-          <label class="field">
-            <span>Session kind</span>
-            <select id="f-kind">
-              <option value="enrolment">Enrolment (first visit)</option>
-              <option value="follow_up">Follow-up</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Operator ID</span>
-            <input id="f-operator" placeholder="OP01" maxlength="4" autocomplete="off" spellcheck="false">
-          </label>
-        </div>
+        <label class="field">
+          <span>Session kind</span>
+          <select id="f-kind">
+            <option value="enrolment">Enrolment (first visit)</option>
+            <option value="follow_up">Follow-up</option>
+          </select>
+        </label>
         <label class="toggle"><input type="checkbox" id="f-short"><span class="switch" aria-hidden="true"></span><span>Short instructions (returning participant)</span></label>
         <label class="toggle"><input type="checkbox" id="f-agent" checked><span class="switch" aria-hidden="true"></span><span>Include "agent continues alone" task</span></label>
 
@@ -112,6 +106,16 @@
       </form>
     </article>
 
+    <!-- every stored session -->
+    <article class="card" id="card-sessions" aria-labelledby="h-sessions">
+      <div class="card-head"><h2 id="h-sessions">Sessions</h2>
+        <button type="button" class="link" id="sess-refresh" aria-label="Refresh the session list">Refresh</button></div>
+      <label class="search wide"><span class="sr">Filter sessions</span>
+        <input id="sess-filter" type="search" placeholder="Filter by participant, e.g. P901" autocomplete="off" spellcheck="false"></label>
+      <ul class="sess-list" id="sess-list" aria-live="polite"></ul>
+      <p class="hint" id="sess-empty" hidden>No sessions stored yet.</p>
+    </article>
+
     <!-- active session controls -->
     <article class="card" id="card-controls" hidden>
       <div class="card-head"><h2><span class="idx">02</span>Session controls</h2></div>
@@ -123,6 +127,7 @@
         <button class="btn" id="btn-skip">Skip task <kbd>S</kbd></button>
         <button class="btn warn" id="btn-bad">Mark bad <kbd>B</kbd></button>
       </div>
+      <a class="btn ghost wide" id="ctl-open" href="/session.html" target="_blank" rel="noopener">Open the full session page ↗</a>
       <button class="btn danger wide" id="btn-end">End session <kbd>E</kbd></button>
       <button class="btn ghost wide" id="btn-force" hidden>Force end (headset not responding)</button>
       <p id="ctl-msg" class="msg" hidden></p>
@@ -131,7 +136,7 @@
     <!-- after end -->
     <article class="card" id="card-after" hidden>
       <div class="card-head"><h2><span class="idx">03</span>Session ended</h2></div>
-      <p class="who"><b id="after-who">-</b></p>
+      <p class="who"><b id="after-who">-</b> <a class="link" id="after-open" href="/session.html">See every detail of this session →</a></p>
       <ol class="steps" id="after-steps">
         <li id="step-pull">Copy off the headset and verify</li>
         <li id="step-delete">Delete the headset copy (only once verified)</li>
@@ -162,6 +167,7 @@
         <div class="stat right"><span class="label">Progress</span><span id="p-pct" class="value">-</span></div>
       </div>
       <div class="bar"><div id="p-bar" class="bar-fill"></div></div>
+      <p class="now" id="now-line" aria-live="polite">No session running.</p>
     </article>
 
     <article class="card map-card">
@@ -222,14 +228,20 @@
         <label class="search"><span class="sr">Search events</span>
           <input id="ev-search" type="search" placeholder="Search  /" autocomplete="off" spellcheck="false"></label>
       </div>
-      <div class="filters" id="ev-filters" role="group" aria-label="Filter events by source">
-        <button class="chip on" data-src="all">All</button>
-        <button class="chip" data-src="human">Participant</button>
-        <button class="chip" data-src="agent">Agent</button>
-        <button class="chip" data-src="operator">Operator</button>
-        <button class="chip" data-src="system">System</button>
+      <div class="filters" id="ev-filters" role="group" aria-label="Filter events by who did it">
+        <button type="button" class="chip on" data-src="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-src="human" aria-pressed="false">Participant</button>
+        <button type="button" class="chip" data-src="agent" aria-pressed="false">Agent</button>
+        <button type="button" class="chip" data-src="operator" aria-pressed="false">Researcher</button>
+        <button type="button" class="chip" data-src="system" aria-pressed="false">System</button>
       </div>
-      <ol id="ev-list" class="events"></ol>
+      <div class="ctx-filters" role="group" aria-label="Filter events by context">
+        <label><span>Environment</span><select id="ev-env"><option value="">All</option><option value="high">High (island)</option><option value="low">Low (room)</option><option value="none">None</option></select></label>
+        <label><span>Input</span><select id="ev-input"><option value="">All</option><option value="hands">Hands</option><option value="controllers">Controllers</option></select></label>
+        <label><span>Activity</span><select id="ev-task"><option value="">All</option></select></label>
+        <label class="toggle small"><input type="checkbox" id="ev-sync"><span class="switch" aria-hidden="true"></span><span>Clock sync</span></label>
+      </div>
+      <ol id="ev-list" class="events" aria-label="Live events, newest first"></ol>
       <p id="ev-empty" class="empty">No events yet.</p>
     </article>
   </section>

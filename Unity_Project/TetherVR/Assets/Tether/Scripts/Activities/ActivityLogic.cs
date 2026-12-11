@@ -225,34 +225,41 @@ namespace Tether.Activities
         }
 
         /// <summary>Participant asks Pip (A button or the poke button). Returns the piece Pip should fetch, or null.</summary>
-        public string RequestAgent(string via, Func<string, bool> available = null)
+        /// While Pip is busy the press is still logged (ignored: pip_busy) but not counted as a request.
+        /// preference: higher = Pip would rather take that piece (e.g. far from the participant's hands).
+        public string RequestAgent(string via, Func<string, bool> available = null, Func<string, float> preference = null)
         {
             if (Permission != "place_piece" || Completed) return null;
-            Requests++;
-            _log("agent_request", "", "human", $"{{\"via\":\"{via}\"}}");
-            return AgentPiece == null ? Take(available) : null;
+            bool busy = AgentPiece != null;
+            if (!busy) Requests++;
+            _log("agent_request", "", "human", busy ? $"{{\"via\":\"{via}\",\"ignored\":\"pip_busy\"}}" : $"{{\"via\":\"{via}\"}}");
+            return busy ? null : Take(available, preference);
         }
 
         /// <summary>continue_alone: Pip starts the next piece every interval. Returns a piece to fetch, or null.</summary>
-        public string Tick(float dt, Func<string, bool> available = null)
+        public string Tick(float dt, Func<string, bool> available = null, Func<string, float> preference = null)
         {
             if (Permission != "continue_alone" || Completed || AgentPiece != null) return null;
             _timer += dt;
             if (_timer < ContinueIntervalS) return null;
             _timer = 0;
-            return Take(available);
+            return Take(available, preference);
         }
 
-        string Take(Func<string, bool> available)
+        string Take(Func<string, bool> available, Func<string, float> preference = null)
         {
-            foreach (var p in _pieces)
+            string best = null;
+            float bestScore = float.NegativeInfinity;
+            foreach (var p in _pieces)   // ties keep piece order, so it stays deterministic
             {
                 if (_placed.Contains(p) || (available != null && !available(p))) continue;
-                AgentPiece = p;
-                _log("agent_place", p, "agent", $"{{\"level\":{_placed.Count + 1}}}");
-                return p;
+                float score = preference?.Invoke(p) ?? 0f;
+                if (best == null || score > bestScore) { best = p; bestScore = score; }
             }
-            return null;
+            if (best == null) return null;
+            AgentPiece = best;
+            _log("agent_place", best, "agent", $"{{\"level\":{_placed.Count + 1}}}");
+            return best;
         }
 
         /// <summary>Pip's piece has snapped into the tower.</summary>

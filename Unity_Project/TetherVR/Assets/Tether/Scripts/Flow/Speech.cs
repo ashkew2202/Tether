@@ -1,5 +1,8 @@
-// Reads instructions aloud with Android's built-in TextToSpeech (on the Quest). Elsewhere it only logs.
+// Reads instructions aloud. Plays the recorded voice-over clip for the exact text (Resources/Voice,
+// made by Tether/Build Voice-over), same on the Quest and over Link; falls back to Android
+// TextToSpeech on the Quest if a line has no clip.
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Tether.Flow
@@ -33,10 +36,42 @@ namespace Tether.Flow
             }
         }
 
+        public static string Normalise(string t) => (t ?? "").Replace("\n", " ").Replace("  ", " ").Trim();
+
+        static Dictionary<string, string> _clips;
+        static AudioSource _voice;
+
+        static bool PlayClip(string text)
+        {
+            if (_clips == null)
+            {
+                _clips = new Dictionary<string, string>();
+                var idx = Resources.Load<TextAsset>("Voice/index");
+                if (idx) foreach (var it in JsonUtility.FromJson<VoiceIndex>(idx.text).items) _clips[it.text] = it.clip;
+            }
+            if (!_clips.TryGetValue(Normalise(text), out var name)) return false;
+            var clip = Resources.Load<AudioClip>("Voice/" + name);
+            if (!clip) return false;
+            if (!_voice)
+            {
+                var go = new GameObject("Tether Voice");
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                _voice = go.AddComponent<AudioSource>();
+                _voice.spatialBlend = 0f;   // instructions sound the same wherever the participant looks
+                _voice.playOnAwake = false;
+            }
+            _voice.Stop();
+            _voice.clip = clip;
+            _voice.Play();
+            return true;
+        }
+
         public static void Say(string text)
         {
             if (!Enabled || string.IsNullOrWhiteSpace(text)) return;
             LastSpoken = text;
+            Stop();
+            if (PlayClip(text)) return;
             if (Application.platform != RuntimePlatform.Android)
             {
                 Debug.Log("[Tether] say: " + text);
@@ -59,6 +94,7 @@ namespace Tether.Flow
         public static void Stop()
         {
             _pending = null;
+            if (_voice) _voice.Stop();
             try { if (_ready) _tts?.Call<int>("stop"); } catch { /* not Android */ }
         }
 
@@ -68,4 +104,7 @@ namespace Tether.Flow
             _tts.Call<int>("speak", text.Replace("\n", " "), 0, null, "tether");
         }
     }
+
+    [Serializable] public class VoiceItem { public string text, clip; }
+    [Serializable] public class VoiceIndex { public List<VoiceItem> items; }
 }

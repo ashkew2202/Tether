@@ -103,6 +103,10 @@
   {
    "key": "break_wait",
    "text": "Continue unlocks in {0} s"
+  },
+  {
+   "key": "input_hold",
+   "text": "The activity is paused until you switch."
   }
  ]
 }

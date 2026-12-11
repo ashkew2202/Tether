@@ -104,6 +104,15 @@ namespace Tether.Activities
 
         public Vector3 Head => Camera.main ? Camera.main.transform.position : new Vector3(0, 1.6f, 0);
 
+        /// <summary>Where the participant's hands (or controllers) and head are, for keeping Pip out of the way.</summary>
+        public System.Collections.Generic.IEnumerable<Vector3> HandPoints()
+        {
+            foreach (var n in new[] { UnityEngine.XR.XRNode.LeftHand, UnityEngine.XR.XRNode.RightHand })
+                if (UnityEngine.XR.InputDevices.GetDeviceAtXRNode(n).TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out var p))
+                    yield return p;
+            yield return Head;
+        }
+
         public void SetTable(bool on) { if (table) table.SetActive(on); }
 
         public Material Colour(Color c)
@@ -146,6 +155,20 @@ namespace Tether.Activities
             gi.selectExited.AddListener(_ => released?.Invoke(id));
             Tag(g, id, category);
             return gi;
+        }
+
+        /// <summary>Moves a physics object for real: body and transform together, at rest.</summary>
+        public static void Teleport(Rigidbody rb, Vector3 pos, Quaternion rot)
+        {
+            if (!rb.isKinematic)
+            {
+                rb.linearVelocity = Vector3.zero;
+                rb.angularVelocity = Vector3.zero;
+            }
+            rb.position = pos;
+            rb.rotation = rot;
+            rb.transform.SetPositionAndRotation(pos, rot);
+            Physics.SyncTransforms();
         }
 
         public static void Tag(GameObject g, string id, string category)

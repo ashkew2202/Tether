@@ -42,7 +42,8 @@ namespace Tether.Flow
         public bool FlowTest => _flowTest;
 
         public SessionFlowMachine Machine { get; private set; }
-        public bool Paused => Machine != null && Machine.Paused;
+        /// <summary>Activities freeze while the operator paused or the participant uses the wrong input.</summary>
+        public bool Paused => Machine != null && (Machine.Paused || Machine.InputHold);
 
         TaskConfigData _cfg;
         Questionnaire _questions;
@@ -149,6 +150,7 @@ namespace Tether.Flow
             Machine.StepExited += OnStepExited;
             Machine.ConditionApplied += cond => ConditionApplied?.Invoke(cond);
             Machine.Completed += OnCompleted;
+            Machine.InputHoldChanged += OnInputHold;
             waitingRoom?.Hide();
             Machine.Start();
         }
@@ -207,6 +209,26 @@ namespace Tether.Flow
                     break;
             }
             if (Machine.Paused) instructions.SetFooter(Strings.Get("paused"));
+        }
+
+        // wrong input during a block: the panel asks for the right one; the activity is frozen meanwhile
+        void OnInputHold(bool on)
+        {
+            var s = Machine.Current;
+            string key = "switch_to_" + s.InputMode;
+            if (on)
+            {
+                instructions.Show(s.InputMode == "hands" ? "PUT THE CONTROLLERS DOWN" : "PICK UP THE CONTROLLERS",
+                    Strings.Get(key), null, null);
+                instructions.SetFooter(Strings.Get("input_hold"));
+            }
+            else
+            {
+                instructions.Show(Title(s), Strings.Get(s.TextKey),
+                    s.Kind == StepKind.TaskIntro ? Strings.Get("btn_start") : (_activityHandled ? null : Strings.Get("btn_done_test")),
+                    Next, speak: false);
+                instructions.SetFooter("");
+            }
         }
 
         void OnStepExited(FlowStep s)
@@ -273,13 +295,16 @@ namespace Tether.Flow
             if (m == null || m.Finished) return;
             float dt = Time.unscaledDeltaTime;
             bool ctrl = recorder.LeftControllerTracked && recorder.RightControllerTracked;
+            bool anyCtrl = recorder.LeftControllerTracked || recorder.RightControllerTracked;
             bool hands = recorder.LeftHandTracked && recorder.RightHandTracked;
-            if (_flowTest && m.Current.Kind == StepKind.InputSwitch && m.StepTime >= 1f)
+            if (_flowTest)   // simulated participant: always the right input (after 1 s at a switch), real devices ignored
             {
-                ctrl = m.Current.InputMode == "controllers";
-                hands = m.Current.InputMode == "hands";
+                bool ready = m.Current.Kind != StepKind.InputSwitch || m.StepTime >= 1f;
+                ctrl = ready && m.Current.InputMode == "controllers";
+                hands = ready && m.Current.InputMode == "hands";
+                anyCtrl = ctrl;
             }
-            m.NotifyTracking(ctrl, hands, dt);
+            m.NotifyTracking(ctrl, hands, dt, anyCtrl);
             m.Tick(dt);
 
             var s = m.Current;

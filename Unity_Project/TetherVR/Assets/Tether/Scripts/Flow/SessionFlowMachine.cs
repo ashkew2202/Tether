@@ -61,6 +61,14 @@ namespace Tether.Flow
         public bool Started => Index >= 0;
         public bool Finished { get; private set; }
         public bool Paused { get; set; }
+        /// <summary>
+        /// True while a practice/task step is frozen because the participant is using the wrong input
+        /// (e.g. picked the controllers up again in a hands block). Timers stop like an operator pause.
+        /// </summary>
+        public bool InputHold { get; private set; }
+        public event Action<bool> InputHoldChanged;
+        public const float WrongInputS = 0.75f;      // wrong input must persist this long before holding
+        float _wrong;
         public float Progress => _steps.Count == 0 ? 0 : Math.Max(0, Index) / (float)(_steps.Count - 1);
 
         public event Action<FlowStep> StepEntered;
@@ -181,7 +189,7 @@ namespace Tether.Flow
         {
             var s = Current;
             if (s == null || Finished || dt <= 0) return;
-            if (Paused && s.Kind != StepKind.End) return;
+            if ((Paused || InputHold) && s.Kind != StepKind.End) return;
             StepTime += dt;
             if (s.Kind == StepKind.Task && s.CapS > 0 && StepTime >= s.CapS) Advance("time_cap");
             else if (s.Kind == StepKind.End && StepTime >= EndHoldS)
@@ -192,11 +200,21 @@ namespace Tether.Flow
             }
         }
 
-        /// <summary>Called every frame with what is tracked; completes InputSwitch once the target input holds.</summary>
-        public void NotifyTracking(bool controllersTracked, bool handsTracked, float dt)
+        /// <summary>
+        /// Called every frame with what is tracked. Completes InputSwitch once the target input holds, and
+        /// during practice/tasks holds the step while the participant uses the other input.
+        /// anyController: at least one controller tracked (defaults to controllersTracked).
+        /// </summary>
+        public void NotifyTracking(bool controllersTracked, bool handsTracked, float dt, bool? anyController = null)
         {
             var s = Current;
-            if (s == null || s.Kind != StepKind.InputSwitch || Paused) return;
+            if (s == null || Paused) return;
+            if (s.Kind is StepKind.Practice or StepKind.TaskIntro or StepKind.Task)
+            {
+                GuardInput(s, controllersTracked, handsTracked, anyController ?? controllersTracked, dt);
+                return;
+            }
+            if (s.Kind != StepKind.InputSwitch) return;
             bool ok = s.InputMode == "hands" ? handsTracked : controllersTracked;
             _tracked = ok ? _tracked + dt : 0;
             if (_tracked >= InputSwitchHoldS)
@@ -206,12 +224,47 @@ namespace Tether.Flow
             }
         }
 
+        void GuardInput(FlowStep s, bool ctrl, bool hands, bool anyCtrl, float dt)
+        {
+            bool handsBlock = s.InputMode == "hands";
+            bool wrong = handsBlock ? anyCtrl : !anyCtrl && hands;
+            bool right = handsBlock ? hands && !anyCtrl : ctrl;
+            string other = handsBlock ? "controllers" : "hands";
+            if (!InputHold)
+            {
+                _wrong = wrong ? _wrong + dt : 0;
+                if (_wrong < WrongInputS) return;
+                InputHold = true;
+                _tracked = 0;
+                _log.Log("input_mode_switch", other, "human", s.Permission,
+                    "{\"to\":\"" + other + "\",\"unexpected\":true,\"block\":\"" + s.InputMode + "\"}");
+                InputHoldChanged?.Invoke(true);
+            }
+            else
+            {
+                _tracked = right ? _tracked + dt : 0;
+                if (_tracked < InputSwitchHoldS) return;
+                SetHold(false);
+                _log.Log("input_mode_switch", s.InputMode, "human", s.Permission,
+                    "{\"to\":\"" + s.InputMode + "\",\"resumed\":true}");
+            }
+        }
+
+        void SetHold(bool on)
+        {
+            _wrong = 0;
+            _tracked = 0;
+            if (InputHold == on) return;
+            InputHold = on;
+            InputHoldChanged?.Invoke(on);
+        }
+
         // ------------------------------------------------------------ transitions
         void Enter(int i)
         {
             Index = i;
             StepTime = 0;
-            _tracked = 0;
+            SetHold(false);
             var s = _steps[i];
             _log.SetContext(s.Phase, s.ConditionId, s.TaskId, s.InputMode);
             _log.Log("phase_start", s.Phase, "system", "none", "{}");

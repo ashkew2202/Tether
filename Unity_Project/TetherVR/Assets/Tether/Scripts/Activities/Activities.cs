@@ -26,7 +26,8 @@ namespace Tether.Activities
         GameObject _obj;
         XRGrabInteractable _grab;
         Rigidbody _rb;
-        float _settle, _auto;
+        float _settle, _auto, _grace;
+        bool _held;
 
         public ManipulationActivity(ActivityDirector d, FlowStep s, ManipItem[] items, int[] basketColours) : base(d, s)
         {
@@ -73,18 +74,22 @@ namespace Tether.Activities
             var type = it.Shape switch { 1 => PrimitiveType.Sphere, 2 => PrimitiveType.Cylinder, _ => PrimitiveType.Cube };
             var scale = type == PrimitiveType.Cylinder ? new Vector3(ObjSize, ObjSize / 2, ObjSize) : Vector3.one * ObjSize;
             _obj = D.Prim(type, it.Id, Root, StartPos, scale, D.Colour(ActivityDirector.Colours[it.Colour]));
-            _grab = D.Grabbable(_obj, it.Id, "object", id => _logic.Grabbed(id, null), id => _logic.Released(id, null));
+            _grab = D.Grabbable(_obj, it.Id, "object", id => { _held = true; _logic.Grabbed(id, SessionContext.InputMode); },
+                id => _logic.Released(id, SessionContext.InputMode));
             _rb = _obj.GetComponent<Rigidbody>();
+            _rb.isKinematic = true;   // rests still until picked up, so a bump can't knock it off the table
+            _held = false;
             _settle = 0;
         }
 
         void ToStart()
         {
             if (!_obj) return;
-            _rb.linearVelocity = Vector3.zero;
-            _rb.angularVelocity = Vector3.zero;
-            _obj.transform.SetPositionAndRotation(StartPos, Quaternion.identity);
+            _rb.isKinematic = true;
+            _held = false;
+            ActivityDirector.Teleport(_rb, StartPos, Quaternion.identity);
             _settle = 0;
+            _grace = 0.5f; // let physics catch up before checking for a drop again
         }
 
         public override void Update(float dt)
@@ -93,6 +98,8 @@ namespace Tether.Activities
             if (!_obj) return;
             if (D.Autopilot) AutoPlay(dt);
             if (_grab.isSelected) { _settle = 0; return; }
+            if (_held && _rb.isKinematic && _grab.enabled) _rb.isKinematic = false; // let go: now it falls
+            if (_grace > 0) { _grace -= dt; return; }
 
             var p = _obj.transform.position;
             foreach (var (colour, inner) in _baskets)
@@ -251,23 +258,43 @@ namespace Tether.Activities
 
     // ------------------------------------------------------------------ collaboration
     /// <summary>
-    /// Six-piece tower on the table. The participant snaps a piece onto the next level by letting go of
-    /// it close to the glowing slot. Pip places pieces only when the block's permission allows it:
-    /// on request (A button or the 'Ask Pip' button) in human_plus_agent, by itself in agent_continuation.
+    /// Six-piece tower on the table. Loose pieces rest still (no physics, so nothing gets knocked off);
+    /// letting go of a piece near the glowing slot snaps it onto the tower, anywhere else it glides back
+    /// to its spot. Pip places pieces only when the block's permission allows it: on request (A button or
+    /// the 'Ask Pip' button) in human_plus_agent, by itself in agent_continuation, where the participant's
+    /// pieces are locked. Pip takes the free piece farthest from the participant's hands; that piece
+    /// glows in Pip's colour until it is placed.
     /// </summary>
     public class CollaborationActivity : Activity
     {
-        const float PieceH = 0.045f, SnapDistance = 0.09f;
+        const float PieceH = 0.045f, SnapDistance = 0.12f, GlideS = 0.35f;
         static readonly Vector3 PieceSize = new(0.15f, PieceH, 0.05f);
         static readonly Vector3 TowerBase = new(0.18f, ActivityDirector.TableTopY, 0.6f);
+        static readonly Color PipBlue = new(0.55f, 0.85f, 1f);
+
+        class Piece
+        {
+            public string Id;
+            public GameObject Go;
+            public XRGrabInteractable Grab;
+            public Rigidbody Rb;
+            public Renderer Ren;
+            public Vector3 Home;
+            public Pose? GlideTo;
+            public Vector3 GlideFromP;
+            public Quaternion GlideFromR;
+            public float GlideT, GlideDur;
+        }
 
         readonly int _count;
         CollabLogic _logic;
-        readonly Dictionary<string, (GameObject go, XRGrabInteractable grab, Rigidbody rb, Vector3 start)> _p = new();
+        readonly Dictionary<string, Piece> _p = new();
+        Material _wood, _pipMat;
         GameObject _ghost;
         PipAgent _pip;
+        UnityEngine.UI.Button _askBtn;
         readonly AskPipInput _ask = new();
-        bool _poked;
+        bool _poked, _humanLocked;
         float _celebrate = -1, _auto;
 
         public CollaborationActivity(ActivityDirector d, FlowStep s, int pieces) : base(d, s) { _count = pieces; }
@@ -282,7 +309,9 @@ namespace Tether.Activities
             base.Begin();
             D.SetTable(true);
             _logic = new CollabLogic(Step.TaskId, _count, Logger);
-            var wood = D.Colour(new Color(0.93f, 0.9f, 0.84f));
+            _humanLocked = Step.TaskId == "collab_agent_continuation";
+            _wood = D.Colour(new Color(0.93f, 0.9f, 0.84f));
+            _pipMat = D.Glow(PipBlue);
             var baseM = D.Colour(new Color(0.18f, 0.18f, 0.2f));
             var b = D.Prim(PrimitiveType.Cube, "Tower Base", Root, TowerBase + Vector3.up * 0.006f, new Vector3(0.2f, 0.012f, 0.2f), baseM);
             ActivityDirector.Tag(b, "tower", "object");
@@ -291,10 +320,14 @@ namespace Tether.Activities
             for (int i = 0; i < _count; i++)
             {
                 string id = _logic.Pieces[i];
-                var start = new Vector3(-0.38f + 0.17f * (i % 3), ActivityDirector.TableTopY + PieceH / 2 + 0.002f, 0.44f + 0.17f * (i / 3));
-                var go = D.Prim(PrimitiveType.Cube, id, Root, start, PieceSize, wood);
-                var grab = D.Grabbable(go, id, "object", g => Log("grab", g, "human", D.Via), Released);
-                _p[id] = (go, grab, go.GetComponent<Rigidbody>(), start);
+                var home = new Vector3(-0.38f + 0.17f * (i % 3), ActivityDirector.TableTopY + PieceH / 2 + 0.002f, 0.44f + 0.17f * (i / 3));
+                var go = D.Prim(PrimitiveType.Cube, id, Root, home, PieceSize, _wood);
+                var grab = D.Grabbable(go, id, "object", Grabbed, Released);
+                var rb = go.GetComponent<Rigidbody>();
+                rb.isKinematic = true;          // rests still until picked up; nothing can knock it off
+                rb.interpolation = RigidbodyInterpolation.None;
+                grab.enabled = !_humanLocked;
+                _p[id] = new Piece { Id = id, Go = go, Grab = grab, Rb = rb, Ren = go.GetComponent<Renderer>(), Home = home };
             }
 
             _pip = D.Pip;
@@ -308,48 +341,93 @@ namespace Tether.Activities
             holder.SetParent(Root, false);
             holder.position = new Vector3(0.52f, 1.02f, 0.45f);
             var c = UIKit.Canvas("Ask Pip Canvas", holder, new Vector2(300, 140), Vector3.zero);
-            var btn = UIKit.Button(c.transform, "Ask", "Ask Pip", 44, () => _poked = true);
-            UIKit.Stretch((RectTransform)btn.transform, 14);
+            _askBtn = UIKit.Button(c.transform, "Ask", "Ask Pip", 44, () => _poked = true);
+            UIKit.Stretch((RectTransform)_askBtn.transform, 14);
             UIKit.Face(holder, D.Head);
+        }
+
+        void Grabbed(string id)
+        {
+            if (_p.TryGetValue(id, out var x)) x.GlideTo = null; // caught mid-glide
+            Log("grab", id, "human", D.Via);
         }
 
         void Released(string id)
         {
             if (_logic.IsPlaced(id) || id == _logic.AgentPiece) return;
             Log("release", id, "human", D.Via);
+            var x = _p[id];
+            x.Rb.isKinematic = true;
             var slot = Slot(_logic.Placed);
-            if (Vector3.Distance(_p[id].go.transform.position, slot.position) <= SnapDistance)
+            if (Vector3.Distance(x.Go.transform.position, slot.position) <= SnapDistance)
             {
-                Snap(id, slot);
                 _logic.HumanPlaced(id);
+                Lock(x);
+                Glide(x, slot, 0.12f);
+            }
+            else
+            {
+                Log("object_reset", id, "system", "{\"reason\":\"returned_home\"}");
+                Glide(x, new Pose(x.Home, Quaternion.identity), GlideS);
             }
         }
 
-        void Snap(string id, Pose slot)
+        static void Lock(Piece x)
         {
-            var x = _p[id];
-            x.grab.enabled = false;
-            x.rb.isKinematic = true;
-            x.go.transform.SetParent(Root, true);
-            x.go.transform.SetPositionAndRotation(slot.position, slot.rotation);
+            x.Grab.enabled = false;
+            x.Rb.isKinematic = true;
         }
 
-        bool Available(string id) => !_p[id].grab.isSelected;
+        void Glide(Piece x, Pose to, float seconds)
+        {
+            x.GlideFromP = x.Go.transform.position;
+            x.GlideFromR = x.Go.transform.rotation;
+            x.GlideTo = to;
+            x.GlideT = 0;
+            x.GlideDur = Mathf.Max(0.01f, seconds);
+        }
+
+        void StepGlides(float dt)
+        {
+            foreach (var x in _p.Values)
+            {
+                if (x.GlideTo is not { } to || x.Grab.isSelected) continue;
+                x.GlideT += dt;
+                float k = Mathf.SmoothStep(0, 1, Mathf.Clamp01(x.GlideT / x.GlideDur));
+                var pos = Vector3.Lerp(x.GlideFromP, to.position, k);
+                var rot = Quaternion.Slerp(x.GlideFromR, to.rotation, k);
+                ActivityDirector.Teleport(x.Rb, pos, rot);
+                if (k >= 1f) x.GlideTo = null;
+            }
+        }
+
+        // Pip prefers the free piece farthest from the participant's hands (never one being reached for)
+        bool Available(string id) => !_p[id].Grab.isSelected && _p[id].GlideTo == null;
+        float AwayFromHands(string id)
+        {
+            var at = _p[id].Go.transform.position;
+            float best = float.MaxValue;
+            foreach (var h in D.HandPoints()) best = Mathf.Min(best, Vector3.Distance(h, at));
+            return best;
+        }
 
         void StartPip(string id)
         {
             var x = _p[id];
-            x.grab.enabled = false;
-            x.rb.isKinematic = true;
-            _pip.Deliver(x.go.transform, () => Slot(_logic.Placed), () =>
+            Lock(x);
+            x.Ren.sharedMaterial = _pipMat;   // shows whose piece it is
+            _pip.Deliver(x.Go.transform, () => Slot(_logic.Placed), () =>
             {
-                Snap(id, Slot(_logic.Placed));
+                x.Go.transform.SetParent(Root, true);
+                x.Ren.sharedMaterial = _wood;
+                ActivityDirector.Teleport(x.Rb, Slot(_logic.Placed).position, Slot(_logic.Placed).rotation);
                 _logic.AgentPlaced(id);
             });
         }
 
         public override void Update(float dt)
         {
+            StepGlides(dt);
             if (_celebrate >= 0)
             {
                 _celebrate -= dt;
@@ -365,18 +443,6 @@ namespace Tether.Activities
                 _ghost.transform.SetPositionAndRotation(s.position - Vector3.up * (PieceH / 2 - 0.002f), s.rotation);
             }
 
-            foreach (var kv in _p)
-            {
-                var x = kv.Value;
-                if (_logic.IsPlaced(kv.Key) || kv.Key == _logic.AgentPiece || x.grab.isSelected) continue;
-                if (x.go.transform.position.y < ActivityDirector.TableTopY - 0.3f)
-                {
-                    x.rb.linearVelocity = Vector3.zero;
-                    x.go.transform.SetPositionAndRotation(x.start, Quaternion.identity);
-                    Log("object_reset", kv.Key, "system", "{\"reason\":\"dropped\"}");
-                }
-            }
-
             if (Step.TaskId == "collab_human_plus_agent")
             {
                 bool a = false;
@@ -386,19 +452,25 @@ namespace Tether.Activities
                 _poked = false;
                 if (via != null)
                 {
-                    var piece = _logic.RequestAgent(via, Available);
+                    var piece = _logic.RequestAgent(via, Available, AwayFromHands);
                     if (piece != null) StartPip(piece);
+                }
+                if (_askBtn)
+                {
+                    bool busy = _logic.AgentPiece != null || _logic.Completed;
+                    _askBtn.interactable = !busy;
+                    UIKit.SetLabel(_askBtn, _logic.Completed ? "Done" : busy ? "Pip is busy…" : "Ask Pip");
                 }
             }
             else if (Step.TaskId == "collab_agent_continuation")
             {
-                var piece = _logic.Tick(dt, Available);
+                var piece = _logic.Tick(dt, Available, AwayFromHands);
                 if (piece != null) StartPip(piece);
             }
 
             if (D.Autopilot) AutoPlay(dt, carrying);
 
-            if (_logic.Completed && !_pip.Busy)
+            if (_logic.Completed && !_pip.Busy && _celebrate < 0)
             {
                 _pip.Celebrate();
                 _celebrate = D.Autopilot ? 0.3f : 1.5f;
@@ -410,7 +482,7 @@ namespace Tether.Activities
             _auto += dt;
             if (_auto < 0.6f || _logic.Completed) return;
             _auto = 0;
-            if (Step.TaskId == "collab_agent_continuation") return; // the participant stays still
+            if (_humanLocked) return; // the participant stays still
             if (Step.TaskId == "collab_human_plus_agent" && _logic.Placed % 2 == 1)
             {
                 if (!carrying && !_pip.Busy) _poked = true; // ask Pip for every second piece
@@ -418,9 +490,9 @@ namespace Tether.Activities
             }
             foreach (var id in _logic.Pieces)
             {
-                if (_logic.IsPlaced(id) || id == _logic.AgentPiece) continue;
+                if (_logic.IsPlaced(id) || id == _logic.AgentPiece || _p[id].GlideTo != null) continue;
                 Log("grab", id, "human", "{\"via\":\"autopilot\"}");
-                _p[id].go.transform.position = Slot(_logic.Placed).position;
+                ActivityDirector.Teleport(_p[id].Rb, Slot(_logic.Placed).position, Quaternion.identity);
                 Released(id);
                 return;
             }
@@ -429,6 +501,8 @@ namespace Tether.Activities
         public override void End()
         {
             if (_pip) _pip.Cancel();
+            // a piece Pip was carrying is back under this activity, so it is removed with it
+            foreach (var x in _p.Values) if (x.Go) x.Go.transform.SetParent(Root, true);
             base.End();
         }
 
