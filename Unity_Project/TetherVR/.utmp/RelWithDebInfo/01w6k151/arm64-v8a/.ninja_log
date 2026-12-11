@@ -1,0 +1,10 @@
+# ninja log v5
+152	6707	8186312511065275	GameActivity/CMakeFiles/game.dir/UGAInputKeyEvent.cpp.o	8cb03de6f5d2d805
+120	6741	8186312511223887	GameActivity/CMakeFiles/game.dir/UGAEntry.cpp.o	b2635a45c62d2443
+177	7316	8186312517154108	GameActivity/CMakeFiles/game.dir/UGAInputMotionEvent.cpp.o	f8e5d3c4513281f
+64	7458	8186312518708581	GameActivity/CMakeFiles/game.dir/UGAConfiguration.cpp.o	5a03cd61f1de9a4a
+4	7687	8186312520991545	GameActivity/CMakeFiles/game.dir/UGADebug.cpp.o	86784aa667376f8e
+93	7967	8186312523627818	GameActivity/CMakeFiles/game.dir/UGAInput.cpp.o	c28a0ffce259888f
+211	8194	8186312526022451	GameActivity/CMakeFiles/game.dir/UGASoftKeyboard.cpp.o	bd3b2a2ef47f36db
+33	8313	8186312527197648	GameActivity/CMakeFiles/game.dir/UGAApplication.cpp.o	c9741f6f26a74855
+8314	8862	8186312532747796	C:/Users/Ansh/Documents/Coding Folder/Tether/Unity_Project/TetherVR/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary/build/intermediates/cxx/RelWithDebInfo/01w6k151/obj/arm64-v8a/libgame.so	ce2724fbcb2926d

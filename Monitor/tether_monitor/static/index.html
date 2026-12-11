@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Tether Monitor</title>
+<script>
+  // apply the saved theme before first paint (no flash)
+  (function () { try { var t = localStorage.getItem("tether.theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {} })();
+</script>
+<link rel="stylesheet" href="/style.css?v=3">
+<script type="module" src="/app.js?v=3"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><i></i><i></i></span>
+    <div>
+      <h1>Tether<span class="thin">/monitor</span></h1>
+      <p class="sub">Sky island study</p>
+    </div>
+  </div>
+  <div class="pills">
+    <span id="pill-headset" class="pill off">Headset: not connected</span>
+    <span id="pill-session" class="pill idle">No session</span>
+    <span id="clock" class="clock" title="Local time">--:--:--</span>
+    <button class="icon-btn" id="btn-theme" type="button" title="Switch light / dark (T)" aria-label="Switch light or dark theme">
+      <span class="theme-glyph" aria-hidden="true"></span></button>
+    <button class="icon-btn" id="btn-keys" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+  </div>
+</header>
+
+<div id="banner" class="banner" hidden></div>
+
+<main class="grid">
+  <!-- ============ left column ============ -->
+  <section class="col col-left">
+    <article class="card" id="card-connection">
+      <div class="card-head"><h2><span class="idx">01</span>Headset</h2></div>
+      <button class="pair" id="pair" type="button" title="Click to copy the pairing code">
+        <span class="label">Pairing code</span>
+        <span id="pair-code" class="pair-code">----</span>
+        <span id="pair-hint" class="hint">Put on the headset and start Tether: it pairs automatically and shows this code.</span>
+      </button>
+      <dl class="facts">
+        <div><dt>Status</dt><dd id="conn-status"><span class="dot off"></span>Waiting for headset</dd></div>
+        <div><dt>Device</dt><dd id="conn-device">-</dd></div>
+        <div class="meter-row"><dt>Frame rate</dt><dd><span id="conn-fps" class="big">-</span> <span class="unit">fps</span></dd>
+          <span class="meter" aria-hidden="true"><i id="m-fps"></i><b class="tick" style="left:80%" title="72 fps"></b></span></div>
+        <div class="meter-row"><dt>Tracking lost</dt><dd><span id="conn-lost" class="big">-</span> <span class="unit">%</span></dd>
+          <span class="meter" aria-hidden="true"><i id="m-lost"></i><b class="tick" style="left:20%" title="20 %"></b></span></div>
+        <div><dt>Input</dt><dd id="conn-input">-</dd></div>
+        <div><dt>Hands tracked</dt><dd class="hands">
+          <span class="light" id="light-left"><span class="dot off"></span>L</span>
+          <span class="light" id="light-right"><span class="dot off"></span>R</span>
+        </dd></div>
+      </dl>
+    </article>
+
+    <!-- session setup (no session / ended and dismissed) -->
+    <article class="card" id="card-setup">
+      <div class="card-head"><h2><span class="idx">02</span>Start a session</h2></div>
+      <form id="setup-form" novalidate>
+        <label class="field">
+          <span>Participant</span>
+          <select id="f-participant"></select>
+        </label>
+        <label class="field" id="f-new-wrap" hidden>
+          <span>New participant ID</span>
+          <input id="f-new-pid" placeholder="P001" maxlength="4" autocomplete="off" spellcheck="false">
+          <small class="hint">Letter P and 3 digits. Never use names.</small>
+        </label>
+        <label class="field">
+          <span>Session kind</span>
+          <select id="f-kind">
+            <option value="enrolment">Enrolment (first visit)</option>
+            <option value="follow_up">Follow-up</option>
+          </select>
+        </label>
+        <label class="toggle"><input type="checkbox" id="f-short"><span class="switch" aria-hidden="true"></span><span>Short instructions (returning participant)</span></label>
+        <label class="toggle"><input type="checkbox" id="f-agent" checked><span class="switch" aria-hidden="true"></span><span>Include "agent continues alone" task</span></label>
+
+        <div class="order" id="order-box">
+          <div class="order-head">
+            <span class="label">Plan for <b id="order-pid">-</b> · session <b id="order-sn">-</b></span>
+            <button type="button" class="link" id="order-edit">Edit</button>
+          </div>
+          <ol class="order-view" id="order-view"></ol>
+          <div class="order-edit" id="order-editor" hidden>
+            <label class="field"><span>Immersion order</span>
+              <select id="o-cond"><option value="HL">High, then Low</option><option value="LH">Low, then High</option></select></label>
+            <label class="field"><span>Input order</span>
+              <select id="o-input"><option value="CH">Controllers, then Hands</option><option value="HC">Hands, then Controllers</option></select></label>
+            <label class="field"><span>Collaboration order</span>
+              <select id="o-collab"></select></label>
+            <label class="field"><span>Session number</span>
+              <input id="o-sn" type="number" min="1" max="99"></label>
+            <p class="hint">Changes override the counterbalanced plan for this session only.
+              <button type="button" class="link" id="order-reset">Back to computed plan</button></p>
+          </div>
+        </div>
+
+        <p id="setup-msg" class="msg" hidden></p>
+        <button type="submit" class="btn primary wide" id="btn-start">Start session <kbd>↵</kbd></button>
+      </form>
+    </article>
+
+    <!-- every stored session -->
+    <article class="card" id="card-sessions" aria-labelledby="h-sessions">
+      <div class="card-head"><h2 id="h-sessions">Sessions</h2>
+        <button type="button" class="link" id="sess-refresh" aria-label="Refresh the session list">Refresh</button></div>
+      <label class="search wide"><span class="sr">Filter sessions</span>
+        <input id="sess-filter" type="search" placeholder="Filter by participant, e.g. P901" autocomplete="off" spellcheck="false"></label>
+      <ul class="sess-list" id="sess-list" aria-live="polite"></ul>
+      <p class="hint" id="sess-empty" hidden>No sessions stored yet.</p>
+    </article>
+
+    <!-- active session controls -->
+    <article class="card" id="card-controls" hidden>
+      <div class="card-head"><h2><span class="idx">02</span>Session controls</h2></div>
+      <p class="who"><b id="ctl-who">-</b> <span id="ctl-state" class="tag"></span></p>
+      <p class="elapsed"><span class="label">Elapsed</span> <span id="ctl-elapsed" class="mono">00:00</span></p>
+      <div class="btns">
+        <button class="btn" id="btn-pause">Pause <kbd>P</kbd></button>
+        <button class="btn" id="btn-resume">Resume <kbd>R</kbd></button>
+        <button class="btn" id="btn-skip">Skip task <kbd>S</kbd></button>
+        <button class="btn warn" id="btn-bad">Mark bad <kbd>B</kbd></button>
+      </div>
+      <a class="btn ghost wide" id="ctl-open" href="/session.html" target="_blank" rel="noopener">Open the full session page ↗</a>
+      <button class="btn danger wide" id="btn-end">End session <kbd>E</kbd></button>
+      <button class="btn ghost wide" id="btn-force" hidden>Force end (headset not responding)</button>
+      <p id="ctl-msg" class="msg" hidden></p>
+    </article>
+
+    <!-- after end -->
+    <article class="card" id="card-after" hidden>
+      <div class="card-head"><h2><span class="idx">03</span>Session ended</h2></div>
+      <p class="who"><b id="after-who">-</b> <a class="link" id="after-open" href="/session.html">See every detail of this session →</a></p>
+      <ol class="steps" id="after-steps">
+        <li id="step-pull">Copy off the headset and verify</li>
+        <li id="step-delete">Delete the headset copy (only once verified)</li>
+        <li id="step-next">Set up the next session</li>
+      </ol>
+      <button class="btn primary wide" id="btn-pull">Pull &amp; verify</button>
+      <div id="report" class="report" hidden>
+        <div class="report-head"><span>Result</span><span id="report-status" class="badge"></span></div>
+        <div class="report-filter" id="report-filter" role="group" aria-label="Show checks">
+          <button type="button" class="chip on" data-f="issues">Issues</button>
+          <button type="button" class="chip" data-f="all">All checks</button>
+        </div>
+        <ul id="report-checks" class="checks"></ul>
+      </div>
+      <button class="btn danger wide" id="btn-delete" hidden>Delete headset copy</button>
+      <p id="after-msg" class="msg" hidden></p>
+      <button class="btn ghost wide" id="btn-new">Set up the next session</button>
+    </article>
+  </section>
+
+  <!-- ============ centre column ============ -->
+  <section class="col col-mid">
+    <article class="card" id="card-progress">
+      <div class="phase-row">
+        <div class="stat"><span class="label">Phase</span><span id="p-phase" class="value">-</span></div>
+        <div class="stat"><span class="label">Immersion</span><span id="p-cond" class="value">-</span></div>
+        <div class="stat"><span class="label">Task</span><span id="p-task" class="value">-</span></div>
+        <div class="stat right"><span class="label">Progress</span><span id="p-pct" class="value">-</span></div>
+      </div>
+      <div class="bar"><div id="p-bar" class="bar-fill"></div></div>
+      <p class="now" id="now-line" aria-live="polite">No session running.</p>
+    </article>
+
+    <article class="card map-card">
+      <div class="card-head">
+        <h2><span class="idx">04</span>Play area</h2>
+        <div class="gaze-target"><span class="label">Looking at</span><span id="gaze-target" class="value">-</span></div>
+      </div>
+      <div class="map-wrap">
+        <canvas id="map" aria-label="Top-down map of the play area. Scroll to zoom, drag to pan, double-click to reset."></canvas>
+        <div class="map-tools" role="toolbar" aria-label="Map view">
+          <button type="button" class="tool" id="map-in" title="Zoom in (+)">+</button>
+          <button type="button" class="tool" id="map-out" title="Zoom out (−)">−</button>
+          <button type="button" class="tool wide" id="map-follow" title="Keep the participant centred (F)">Follow</button>
+          <button type="button" class="tool wide" id="map-reset" title="Whole island (0)">Reset</button>
+        </div>
+      </div>
+      <div class="legend" id="map-layers" role="group" aria-label="Map layers: click to show or hide">
+        <button type="button" class="layer on" data-layer="trail"><span class="sw sw-head"></span>Path</button>
+        <button type="button" class="layer on" data-layer="gaze"><span class="sw sw-gaze"></span>Head gaze</button>
+        <button type="button" class="layer on" data-layer="hands"><span class="sw sw-palm"></span>Palms</button>
+        <button type="button" class="layer on" data-layer="controllers"><span class="sw sw-ctrl"></span>Controllers</button>
+        <button type="button" class="layer on" data-layer="zones"><span class="sw sw-zone"></span>Zones</button>
+        <button type="button" class="layer on" data-layer="grid"><span class="sw sw-area"></span>Grid</button>
+      </div>
+    </article>
+  </section>
+
+  <!-- ============ right column ============ -->
+  <section class="col col-right">
+    <article class="card charts-card">
+      <div class="card-head">
+        <h2><span class="idx">05</span>Movement</h2>
+        <div class="seg" id="ch-window" role="group" aria-label="Chart time window">
+          <button type="button" data-w="10">10s</button>
+          <button type="button" data-w="30" class="on">30s</button>
+          <button type="button" data-w="60">60s</button>
+        </div>
+      </div>
+      <p class="hint chart-hint">Hover to read values · click a chart to freeze it</p>
+      <div class="chart">
+        <div class="chart-head"><span>Head speed</span><span class="now" id="now-head">- m/s</span></div>
+        <canvas id="ch-head"></canvas>
+      </div>
+      <div class="chart">
+        <div class="chart-head"><span>Head turning speed</span><span class="now" id="now-ang">- °/s</span></div>
+        <canvas id="ch-ang"></canvas>
+      </div>
+      <div class="chart">
+        <div class="chart-head"><span>Controller speed <i class="key key-l">L —</i> <i class="key key-r">R - -</i></span>
+          <span class="now" id="now-ctrl">- m/s</span></div>
+        <canvas id="ch-ctrl"></canvas>
+      </div>
+    </article>
+
+    <article class="card events-card">
+      <div class="card-head">
+        <h2><span class="idx">06</span>Events <span class="count" id="ev-count">0</span></h2>
+        <label class="search"><span class="sr">Search events</span>
+          <input id="ev-search" type="search" placeholder="Search  /" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="filters" id="ev-filters" role="group" aria-label="Filter events by who did it">
+        <button type="button" class="chip on" data-src="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-src="human" aria-pressed="false">Participant</button>
+        <button type="button" class="chip" data-src="agent" aria-pressed="false">Agent</button>
+        <button type="button" class="chip" data-src="operator" aria-pressed="false">Researcher</button>
+        <button type="button" class="chip" data-src="system" aria-pressed="false">System</button>
+      </div>
+      <div class="ctx-filters" role="group" aria-label="Filter events by context">
+        <label><span>Environment</span><select id="ev-env"><option value="">All</option><option value="high">High (island)</option><option value="low">Low (room)</option><option value="none">None</option></select></label>
+        <label><span>Input</span><select id="ev-input"><option value="">All</option><option value="hands">Hands</option><option value="controllers">Controllers</option></select></label>
+        <label><span>Activity</span><select id="ev-task"><option value="">All</option></select></label>
+        <label class="toggle small"><input type="checkbox" id="ev-sync"><span class="switch" aria-hidden="true"></span><span>Clock sync</span></label>
+      </div>
+      <ol id="ev-list" class="events" aria-label="Live events, newest first"></ol>
+      <p id="ev-empty" class="empty">No events yet.</p>
+    </article>
+  </section>
+</main>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<dialog id="dlg">
+  <form method="dialog" class="dlg">
+    <h3 id="dlg-title"></h3>
+    <p id="dlg-body"></p>
+    <label class="field" id="dlg-reason-wrap" hidden><span>Reason (optional)</span>
+      <input id="dlg-reason" maxlength="200" autocomplete="off"></label>
+    <div class="dlg-btns">
+      <button type="button" value="cancel" class="btn ghost" id="dlg-cancel">Cancel <kbd>Esc</kbd></button>
+      <button value="ok" class="btn" id="dlg-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="keys" class="keys-dlg">
+  <div class="dlg">
+    <h3>Keyboard shortcuts</h3>
+    <dl class="keys">
+      <div><dt><kbd>P</kbd></dt><dd>Pause the session</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Resume</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>Skip the current task (asks first)</dd></div>
+      <div><dt><kbd>B</kbd></dt><dd>Mark trial bad (asks first)</dd></div>
+      <div><dt><kbd>E</kbd></dt><dd>End the session (asks first)</dd></div>
+      <div><dt><kbd>F</kbd></dt><dd>Map: follow the participant</dd></div>
+      <div><dt><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></dt><dd>Map: zoom in, out, reset</dd></div>
+      <div><dt><kbd>Space</kbd></dt><dd>Freeze / unfreeze the charts</dd></div>
+      <div><dt><kbd>/</kbd></dt><dd>Search events</dd></div>
+      <div><dt><kbd>T</kbd></dt><dd>Light / dark</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>This list</dd></div>
+    </dl>
+    <div class="dlg-btns"><button type="button" class="btn" id="keys-close">Close <kbd>Esc</kbd></button></div>
+  </div>
+</dialog>
+</body>
+</html>

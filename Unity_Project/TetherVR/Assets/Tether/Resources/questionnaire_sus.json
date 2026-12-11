@@ -1,0 +1,53 @@
+{
+ "name": "Slater-Usoh-Steed presence questionnaire (6 items), adapted: 'the virtual environment' -> 'the island'. Check the wording against the version you cite before the study.",
+ "items": [
+  {
+   "id": "sus1",
+   "text": "Please rate your sense of being on the island, where 7 represents your normal experience of being in a place.",
+   "scale_min": 1,
+   "scale_max": 7,
+   "label_min": "Not at all",
+   "label_max": "Very much"
+  },
+  {
+   "id": "sus2",
+   "text": "To what extent were there times during the experience when the island was the reality for you?",
+   "scale_min": 1,
+   "scale_max": 7,
+   "label_min": "At no time",
+   "label_max": "Almost all the time"
+  },
+  {
+   "id": "sus3",
+   "text": "When you think back to the experience, do you think of the island more as images that you saw or more as somewhere that you visited?",
+   "scale_min": 1,
+   "scale_max": 7,
+   "label_min": "Images that I saw",
+   "label_max": "Somewhere that I visited"
+  },
+  {
+   "id": "sus4",
+   "text": "During the experience, which was the strongest on the whole: your sense of being on the island, or of being elsewhere?",
+   "scale_min": 1,
+   "scale_max": 7,
+   "label_min": "Being elsewhere",
+   "label_max": "Being on the island"
+  },
+  {
+   "id": "sus5",
+   "text": "Consider your memory of being on the island. How similar is it to your memory of other places you have been today?",
+   "scale_min": 1,
+   "scale_max": 7,
+   "label_min": "Not at all similar",
+   "label_max": "Very similar"
+  },
+  {
+   "id": "sus6",
+   "text": "During the experience, did you often think to yourself that you were actually on the island?",
+   "scale_min": 1,
+   "scale_max": 7,
+   "label_min": "Not very often",
+   "label_max": "Very often"
+  }
+ ]
+}

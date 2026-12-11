@@ -227,6 +227,30 @@ exact operator wording).
   compares with the independently received chain, so later edits or corruption are detectable.
   Not a cryptographic signature against a malicious lab member with device access.
 
+## 6b. Change (user, 2026-12-07): raw hand data, controller and hand blocks
+
+Supersedes the non-goal "Hand tracking (controllers only…)" and parts of 5.2 / 5.4.
+- **User decision:** record raw hand-tracking data; each immersion condition runs the activities
+  twice, once with **controllers** and once with **bare hands**, in counterbalanced order
+  (`input_order` "CH" | "HC", same order in both immersion conditions). Session ≈ 45–55 min.
+- Quest tracks hands only when controllers are put down, so input modes are separate blocks.
+  The app waits until the required input is tracked before starting a block ("Put the controllers
+  down on the table" / "Pick up the controllers"), logging `input_mode_switch`.
+- New file `hands.csv`, wide format, one row per hand per frame, written every frame in both modes
+  (`is_tracked=0` when not tracked): wrist/palm speeds, pinch strength, aim validity, and for each
+  of the 26 OpenXR joints position, rotation, radius and validity.
+- Every per-frame CSV and `events.csv` gain an `input_mode` column (`controllers` | `hands`).
+- Hand-mode interaction (Claude's calls): grab by pinch/grasp (XRI hand interaction), press panels
+  by poke, ask Pip by poking a floating "Ask Pip" button; no stick in hand mode.
+- **Locomotion change (Claude's call):** so navigation is comparable across input modes, all
+  navigation markers and task areas fit in the 2 × 2 m play area and stick locomotion is off during
+  tasks in both modes (it was planned for long distances). Physical walking only.
+- Timing per input block: manipulation 12 objects / 180 s cap; navigation 8 markers / 120 s cap;
+  collaboration 3 blocks × 6 pieces / 90 s cap each. A practice round precedes the first block of
+  each input mode.
+- Counterbalancing for participant number n: condition order HL if n odd else LH; input order
+  CH if ((n−1) div 2) even else HC; collab order = permutation (n−1) mod 6.
+
 ## 7. Left to the builder (marked as Claude's calls)
 - Asset sources: free CC0 packs (Kenney, Poly Haven HDRI/skybox) and Unity's free XRI samples;
   list confirmed with the user before download.

@@ -1,0 +1,43 @@
+{
+  "description": "Hash chain vectors: h0=SHA256('TETHER-v1|'+filename); h_n=SHA256(h_{n-1}||b_n)",
+  "vectors": [
+    {
+      "filename": "head.csv",
+      "h0": "8faa87056a246aafdad7aa70dbaca7f79181fc0cdf5603e9ff5556b7024039ae",
+      "blocks_b64": [
+        "dF91bml0eSx0X3V0Y19tcyxmcmFtZQoxLjAwMDAwLDEwMDAsMQo=",
+        "MS4wMTExMSwxMDExLDIKMS4wMjIyMiwxMDIyLDMK"
+      ],
+      "expected_hex": [
+        "626397bd2081027af6532fdd600a0a7e3db8de9ee92bf13579d8113735e830c2",
+        "b06590ee337978cbc3a0d6e2bd88d900b32ac9560325beeece3266d669a66d2d"
+      ]
+    },
+    {
+      "filename": "events.csv",
+      "h0": "f379724a3c8a96ad732320e7996762102c5086bed63332101a6d4b5e8eb42b29",
+      "blocks_b64": [
+        "dF91bml0eSxldmVudAo=",
+        "",
+        "Mi4wMDAwMCxncmFiCg=="
+      ],
+      "expected_hex": [
+        "f975636fc3ec3febcce450e3c95c4bc362ab573b87e554a22924dd9345bd5a0d",
+        "d8431c2de894f6989cd66cbdf6a87067120adc44638b813b17e3dc83e5952362",
+        "abe5b097cde730890ccea7ccba8c18788c772596b772fe7f65a1d12548dba20f"
+      ]
+    },
+    {
+      "filename": "questionnaire.csv",
+      "h0": "ac9dc522a6e4e2f6ec46f1aa138527ea7ab35978cc0b22cc1dd4008bcf072fe2",
+      "blocks_b64": [
+        "aXRlbV9pZCxyZXNwb25zZQo=",
+        "cTEs4KSo4KSu4KS44KWN4KSk4KWHIMOp5Lit8J+YgAo="
+      ],
+      "expected_hex": [
+        "09e65a2ff50bfe745ebd64aa0031a9e0c7a83ca86262c9393678c1670408ba6b",
+        "d261d37d046ae96fbc67cf4f036655cf432544ecd9a5caf5325df2e9c1d2a848"
+      ]
+    }
+  ]
+}

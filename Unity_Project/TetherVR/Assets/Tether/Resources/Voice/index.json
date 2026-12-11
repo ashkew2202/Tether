@@ -1,0 +1,100 @@
+{
+    "items": [
+        {
+            "text": "Welcome! In this session you'll do three short activities on a floating island. We record how your head and hands move and where you look — nothing else. You can stop at any time: just say so to the researcher. Press the trigger on 'I'm ready' to begin.",
+            "clip": "voice_001"
+        },
+        {
+            "text": "Welcome back! Same as last time: three short activities on the floating island. We record how your head and hands move and where you look — nothing else. You can stop at any time: just say so to the researcher. Press the trigger on 'I'm ready' to begin.",
+            "clip": "voice_002"
+        },
+        {
+            "text": "Take a moment to look around the island. Press 'Continue' when you're ready.",
+            "clip": "voice_003"
+        },
+        {
+            "text": "Put both controllers down on the table and hold up your hands.",
+            "clip": "voice_004"
+        },
+        {
+            "text": "Pick up both controllers.",
+            "clip": "voice_005"
+        },
+        {
+            "text": "Grab: squeeze the side (grip) button. Point and select: aim and pull the trigger. Move: walk.",
+            "clip": "voice_006"
+        },
+        {
+            "text": "Grab: pinch or close your hand around an object. Press buttons: touch them with your finger. Move: walk.",
+            "clip": "voice_007"
+        },
+        {
+            "text": "Grab: squeeze the side (grip) button. Point and select: aim and pull the trigger. Move: walk. Practice: put the ball in the basket, then walk to the glowing marker.",
+            "clip": "voice_008"
+        },
+        {
+            "text": "Grab: pinch or close your hand around an object. Press buttons: touch them with your finger. Move: walk. Practice: put the ball in the basket, then walk to the glowing marker.",
+            "clip": "voice_009"
+        },
+        {
+            "text": "Pick up each object and place it in the basket of the same colour.",
+            "clip": "voice_010"
+        },
+        {
+            "text": "Walk to each glowing marker. A new one appears when you reach it.",
+            "clip": "voice_011"
+        },
+        {
+            "text": "Build the tower on your own. Pip will watch.",
+            "clip": "voice_012"
+        },
+        {
+            "text": "Build the tower together with Pip. Press A (or touch the 'Ask Pip' button) to ask Pip to place the next piece.",
+            "clip": "voice_013"
+        },
+        {
+            "text": "Lower your controllers and stay still. Pip will finish the tower.",
+            "clip": "voice_014"
+        },
+        {
+            "text": "A few questions about the island you just visited. Point at a number and pull the trigger, or touch it with your finger.",
+            "clip": "voice_015"
+        },
+        {
+            "text": "Time for a short break. Rest for at least a minute; 'Continue' unlocks when the break is over.",
+            "clip": "voice_016"
+        },
+        {
+            "text": "All done — thank you! Please stay still while the researcher helps you take off the headset.",
+            "clip": "voice_017"
+        },
+        {
+            "text": "Please wait. The researcher will start the session.",
+            "clip": "voice_018"
+        },
+        {
+            "text": "Please rate your sense of being on the island, where 7 represents your normal experience of being in a place.",
+            "clip": "voice_019"
+        },
+        {
+            "text": "To what extent were there times during the experience when the island was the reality for you?",
+            "clip": "voice_020"
+        },
+        {
+            "text": "When you think back to the experience, do you think of the island more as images that you saw or more as somewhere that you visited?",
+            "clip": "voice_021"
+        },
+        {
+            "text": "During the experience, which was the strongest on the whole: your sense of being on the island, or of being elsewhere?",
+            "clip": "voice_022"
+        },
+        {
+            "text": "Consider your memory of being on the island. How similar is it to your memory of other places you have been today?",
+            "clip": "voice_023"
+        },
+        {
+            "text": "During the experience, did you often think to yourself that you were actually on the island?",
+            "clip": "voice_024"
+        }
+    ]
+}
